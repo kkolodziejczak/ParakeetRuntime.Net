@@ -2,13 +2,6 @@ using ParakeetRuntime.Net.Transcription;
 namespace ParakeetRuntime.Net.Recording;
 
 /// <summary>
-/// A microphone Windows can record from.
-/// </summary>
-/// <param name="Id">Windows' id for the device, which stays the same while it is connected.</param>
-/// <param name="Name">The name Windows shows for it, for example "Microphone (USB Audio Device)".</param>
-public sealed record MicrophoneDevice(string Id, string Name);
-
-/// <summary>
 /// Records from a microphone into memory, as 16 kHz mono samples ready for <see cref="SpeechEngine.TranscribeAsync"/>.
 /// Windows converts the microphone's own format; nothing is written to disk.
 /// </summary>
@@ -22,7 +15,7 @@ public static class Microphone
     /// </summary>
     /// <returns>The microphones; empty when there are none.</returns>
     /// <exception cref="IOException">Windows' audio service could not be asked.</exception>
-    public static IReadOnlyList<MicrophoneDevice> Devices() => Wasapi.OnItsOwnComThread(Wasapi.ActiveCaptureDevices);
+    public static IReadOnlyList<MicrophoneDevice> Devices() => WasapiInterop.OnItsOwnComThread(CaptureDevices.Active);
 
     /// <summary>
     /// Starts recording. Recording runs on its own thread until <see cref="MicrophoneRecording.Stop"/>, until
@@ -38,6 +31,6 @@ public static class Microphone
     {
         var cap = longest ?? DefaultLongest;
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(cap, TimeSpan.Zero, nameof(longest));
-        return new MicrophoneRecording(() => Wasapi.Capture.Open(device?.Id), cap, StartAndStopPatience);
+        return new MicrophoneRecording(() => WasapiCapture.Open(device?.Id), cap, StartAndStopPatience);
     }
 }

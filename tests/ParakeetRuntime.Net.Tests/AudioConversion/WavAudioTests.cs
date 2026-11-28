@@ -304,23 +304,19 @@ public sealed class WavAudioTests
 
     private static byte[] Constant(ushort encoding, int bits, int frames, double level)
     {
-        var size = bits / 8;
-        var bytes = new byte[frames * size];
-        for (var i = 0; i < frames; i++)
-        {
-            var s = bytes.AsSpan(i * size, size);
-            switch ((encoding, bits))
-            {
-                case (Pcm, 8): s[0] = (byte)(128 + level * 128); break;
-                case (Pcm, 16): BinaryPrimitives.WriteInt16LittleEndian(s, (short)(level * 32768)); break;
-                case (Pcm, 24): var v = (int)(level * 8388608); s[0] = (byte)v; s[1] = (byte)(v >> 8); s[2] = (byte)(v >> 16); break;
-                case (Pcm, 32): BinaryPrimitives.WriteInt32LittleEndian(s, (int)(level * 2147483648.0)); break;
-                case (IeeeFloat, 32): BinaryPrimitives.WriteSingleLittleEndian(s, (float)level); break;
-                default: BinaryPrimitives.WriteDoubleLittleEndian(s, level); break;
-            }
-        }
-        return bytes;
+        var sample = OneSample(encoding, bits, level);
+        return [.. Enumerable.Repeat(sample, frames).SelectMany(bytes => bytes)];
     }
+
+    private static byte[] OneSample(ushort encoding, int bits, double level) => (encoding, bits) switch
+    {
+        (Pcm, 8) => [(byte)(128 + level * 128)],
+        (Pcm, 16) => BitConverter.GetBytes((short)(level * 32768)),
+        (Pcm, 24) => BitConverter.GetBytes((int)(level * 8388608))[..3],
+        (Pcm, 32) => BitConverter.GetBytes((int)(level * 2147483648.0)),
+        (IeeeFloat, 32) => BitConverter.GetBytes((float)level),
+        _ => BitConverter.GetBytes(level),
+    };
 
     private sealed class ForwardOnlyStream(byte[] bytes) : MemoryStream(bytes)
     {
