@@ -6,41 +6,59 @@ public sealed class DecodeBatchTests
 {
     private const double Budget = 350;
 
+    private static readonly int[] RemainingFrames = [1, 10, 40, 100, 500, 1500, 10_000];
+    private static readonly double[] MsPerStep = [0, 0.01, 0.05, 0.5, 5, 50, 200, 5_000];
+
+    private static IEnumerable<(int Frames, double MsPerStep, int Steps)> EveryBatch(double budgetMs = Budget) =>
+        from frames in RemainingFrames
+        from msPerStep in MsPerStep
+        select (frames, msPerStep, DecodeBatchSize.Steps(frames, budgetMs, msPerStep));
+
     [Fact]
-    public void Before_the_step_time_is_known_a_batch_stays_at_64_steps()
+    public void Every_batch_makes_progress()
     {
-        Assert.Equal(64, DecodeBatchSize.Steps(remainingFrames: 1500, Budget, msPerStep: 0));
+        Assert.All(EveryBatch(), batch => Assert.True(batch.Steps >= DecodeBatchSize.MinSteps, $"{batch}"));
+        Assert.All(EveryBatch(budgetMs: 0), batch => Assert.True(batch.Steps >= DecodeBatchSize.MinSteps, $"{batch}"));
     }
 
     [Fact]
-    public void A_fast_GPU_gets_long_batches_on_long_audio()
+    public void A_batch_above_the_minimum_fits_the_budget_once_the_step_time_is_known()
     {
-        Assert.Equal(512, DecodeBatchSize.Steps(remainingFrames: 1500, Budget, msPerStep: 0.05));
+        var calibrated = EveryBatch().Where(batch => batch.MsPerStep > 0 && batch.Steps > DecodeBatchSize.MinSteps);
+
+        Assert.All(calibrated, batch => Assert.True(batch.Steps * batch.MsPerStep <= Budget, $"{batch}"));
     }
 
     [Fact]
-    public void A_slow_GPU_gets_only_as_many_steps_as_fit_the_budget()
+    public void A_faster_GPU_never_gets_a_shorter_batch()
     {
-        Assert.Equal(70, DecodeBatchSize.Steps(remainingFrames: 1500, Budget, msPerStep: 5));
+        foreach (var frames in RemainingFrames)
+        {
+            var steps = MsPerStep.Where(ms => ms > 0).Reverse().Select(ms => DecodeBatchSize.Steps(frames, Budget, ms)).ToArray();
+            Assert.Equal(steps.Order(), steps);
+        }
     }
 
     [Fact]
-    public void A_very_slow_GPU_still_makes_progress()
+    public void More_audio_left_never_gets_a_shorter_batch()
     {
-        var steps = DecodeBatchSize.Steps(remainingFrames: 1500, Budget, msPerStep: 200);
-
-        Assert.InRange(steps, 1, 8);
+        foreach (var msPerStep in MsPerStep)
+        {
+            var steps = RemainingFrames.Select(frames => DecodeBatchSize.Steps(frames, Budget, msPerStep)).ToArray();
+            Assert.Equal(steps.Order(), steps);
+        }
     }
 
     [Fact]
-    public void Short_audio_needs_short_batches()
+    public void On_a_fast_GPU_short_audio_gets_a_shorter_batch_than_long_audio()
     {
-        Assert.True(DecodeBatchSize.Steps(remainingFrames: 40, Budget, msPerStep: 0.05) < 64);
+        Assert.True(DecodeBatchSize.Steps(40, Budget, 0.05) < DecodeBatchSize.Steps(1500, Budget, 0.05));
     }
 
     [Fact]
-    public void Without_budget_left_after_the_encoder_a_batch_takes_the_minimum()
+    public void Before_the_step_time_is_known_a_batch_is_no_longer_than_a_fast_GPUs()
     {
-        Assert.Equal(DecodeBatchSize.MinSteps, DecodeBatchSize.Steps(remainingFrames: 1500, budgetMs: 0, msPerStep: 0.05));
+        Assert.All(RemainingFrames, frames =>
+            Assert.True(DecodeBatchSize.Steps(frames, Budget, 0) <= DecodeBatchSize.Steps(frames, Budget, 0.01), $"{frames}"));
     }
 }

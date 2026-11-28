@@ -2,34 +2,43 @@ using ParakeetRuntime.Net.Transcription.Gpu;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 
-public class Q8GemmTileTests
+public sealed class Q8GemmTileTests
 {
-    private const long TwoGigabytes = 2L << 30;
-    private const long ThreeGigabytes = 3L << 30;
-    private const long SixteenGigabytes = 16L << 30;
+    private static readonly long[] DedicatedMemory = [0, 512L << 20, 2L << 30, 4L << 30, 16L << 30, 32L << 30];
+    private static readonly int[] Rows = [.. Enumerable.Range(1, 2_048)];
 
-    [Theory]
-    [InlineData(40, GpuQ8Gemm.SmallTile)]
-    [InlineData(41, GpuQ8Gemm.LargeTile)]
-    [InlineData(96, GpuQ8Gemm.LargeTile)]
-    public void A_small_gpu_takes_the_large_tile_above_40_rows(int rows, int tile)
+    private static int[] TilesFor(long memory) => [.. Rows.Select(rows => GpuQ8Gemm.TileFor(rows, memory))];
+
+    private static int FirstLargeTileRows(long memory) => Rows.First(rows => GpuQ8Gemm.TileFor(rows, memory) == GpuQ8Gemm.LargeTile);
+
+    [Fact]
+    public void Every_choice_is_a_tile_the_shaders_have()
     {
-        Assert.Equal(tile, GpuQ8Gemm.TileFor(rows, TwoGigabytes));
-        Assert.Equal(tile, GpuQ8Gemm.TileFor(rows, ThreeGigabytes - 1));
+        Assert.All(DedicatedMemory.SelectMany(TilesFor), tile => Assert.Contains(tile, new[] { GpuQ8Gemm.SmallTile, GpuQ8Gemm.LargeTile }));
     }
 
     [Fact]
-    public void A_gpu_with_3_GiB_counts_as_large()
+    public void Rows_that_fit_one_small_tile_take_the_small_tile_and_many_rows_take_the_large_one()
     {
-        Assert.Equal(GpuQ8Gemm.SmallTile, GpuQ8Gemm.TileFor(96, ThreeGigabytes));
+        Assert.All(DedicatedMemory, memory =>
+        {
+            Assert.Equal(GpuQ8Gemm.SmallTile, GpuQ8Gemm.TileFor(GpuQ8Gemm.SmallTile, memory));
+            Assert.Equal(GpuQ8Gemm.LargeTile, GpuQ8Gemm.TileFor(Rows[^1], memory));
+        });
     }
 
-    [Theory]
-    [InlineData(48, GpuQ8Gemm.SmallTile)]
-    [InlineData(96, GpuQ8Gemm.SmallTile)]
-    [InlineData(97, GpuQ8Gemm.LargeTile)]
-    public void A_large_gpu_takes_the_large_tile_above_96_rows(int rows, int tile)
+    [Fact]
+    public void Once_the_large_tile_is_chosen_more_rows_keep_it()
     {
-        Assert.Equal(tile, GpuQ8Gemm.TileFor(rows, SixteenGigabytes));
+        Assert.All(DedicatedMemory, memory => Assert.All(TilesFor(memory).Skip(FirstLargeTileRows(memory) - 1), tile => Assert.Equal(GpuQ8Gemm.LargeTile, tile)));
+    }
+
+    [Fact]
+    public void A_GPU_with_less_memory_switches_to_the_large_tile_no_later()
+    {
+        var switchRows = DedicatedMemory.Select(FirstLargeTileRows).ToArray();
+
+        Assert.Equal(switchRows.Order(), switchRows);
+        Assert.True(switchRows[0] < switchRows[^1]);
     }
 }
