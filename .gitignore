@@ -7,7 +7,7 @@ artifacts/
 BenchmarkDotNet.Artifacts/
 
 # Speech models and recordings never go into the repository
-models/
+/models/
 *.gguf
 *.wav
 !scripts/acceptance/audio/*.wav
