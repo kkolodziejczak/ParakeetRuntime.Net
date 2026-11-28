@@ -7,13 +7,11 @@ internal sealed unsafe class GpuBuffer : IDisposable
 {
     public nint Resource { get; private set; }
     public ulong GpuAddress { get; }
-    public ulong SizeBytes { get; }
     public uint CurrentState { get; set; }
 
-    public GpuBuffer(nint resource, ulong sizeBytes, uint initialState)
+    public GpuBuffer(nint resource, uint initialState)
     {
         Resource = resource;
-        SizeBytes = sizeBytes;
         CurrentState = initialState;
         GpuAddress = GetGPUVirtualAddress(resource);
     }

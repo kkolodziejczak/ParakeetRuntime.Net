@@ -35,18 +35,17 @@ internal sealed unsafe class Subsampling
 
     public void ReleaseScratch() => scratch.Release();
 
-    static int Halved(int length) => (length - 1) / 2 + 1;
-
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     (float[] Frames, int Count) Subsample(float[] feats, int frames, int validFrames)
     {
         int C = channels;
-        int H1 = Halved(frames), W1 = Halved(mels), H2 = Halved(H1), W2 = Halved(W1);
+        var grid = SubsamplingGrid.Of(frames, mels);
+        int H1 = grid.H1, W1 = grid.W1, H2 = grid.H2, W2 = grid.W2;
         var y = EncoderScratch.Rent(H2 * W2 * C);
         KernelThreads.ForRanges(H2, (start, end) => Conv0ThenDepthwiseRows(feats, frames, H1, W1, W2, y, start, end));
         var z = EncoderScratch.Rent(H2 * W2 * C);
         FloatGemm.GemmReluInto(y, H2 * W2, pointwise3Transposed, C, C, pointwise3Bias, z);
-        int H3 = Halved(H2), W3 = Halved(W2);
+        int H3 = grid.H3, W3 = grid.W3;
         var y2 = EncoderScratch.Rent(H3 * W3 * C);
         KernelThreads.For(H3, h => SecondDepthwiseRow(z, H2, W2, W3, y2, h));
         var a = EncoderScratch.Rent(H3 * W3 * C);

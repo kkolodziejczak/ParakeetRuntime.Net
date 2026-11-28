@@ -63,7 +63,6 @@ public sealed class FakeSpeechModel(IReadOnlyDictionary<string, string>? transcr
     /// Installs the model unless it is installed: reports 0.5 and 1 and sets <see cref="IsInstalled"/>, or reports a single 1
     /// when it already is, as the real model does.
     /// </summary>
-    /// <inheritdoc />
     public Task EnsureInstalledAsync(IProgress<double>? progress = null, CancellationToken cancellationToken = default) =>
         CompletedTask.Of(() => InstallUnlessInstalled(progress), cancellationToken);
 
@@ -78,7 +77,6 @@ public sealed class FakeSpeechModel(IReadOnlyDictionary<string, string>? transcr
     /// <summary>
     /// Installs the model from a local file, which must exist, as with the real model.
     /// </summary>
-    /// <inheritdoc />
     public Task InstallFromFileAsync(string sourcePath, IProgress<double>? progress = null, CancellationToken cancellationToken = default) =>
         CompletedTask.Of(() =>
         {
@@ -99,7 +97,6 @@ public sealed class FakeSpeechModel(IReadOnlyDictionary<string, string>? transcr
     /// <summary>
     /// Loads a <see cref="FakeSpeechEngine"/>; fails with <see cref="FileNotFoundException"/> when the model is not installed, as the real model does.
     /// </summary>
-    /// <inheritdoc />
     public Task<ISpeechEngine> LoadAsync(SpeechEngineOptions? options = null, CancellationToken cancellationToken = default) =>
         CompletedTask.Of<ISpeechEngine>(() => Load(options ?? new SpeechEngineOptions()), cancellationToken);
 

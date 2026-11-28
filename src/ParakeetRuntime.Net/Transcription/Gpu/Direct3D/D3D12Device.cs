@@ -39,18 +39,15 @@ internal sealed unsafe class D3D12Device : IDisposable
 
     public string AdapterName { get; }
     public long DedicatedVideoMemoryBytes { get; }
-    public long SharedSystemMemoryBytes { get; }
     public ulong TimestampFrequency { get; private set; }
     public bool IsIntegrated { get; }
     public bool HasTimestamps => timestampHeap != 0 && TimestampFrequency > 0;
     public nint CommandList => commandList;
-    public nint RootSignature => rootSignature;
 
     private D3D12Device(AdapterDescription description, bool isIntegrated, nint adapter3, nint device)
     {
         AdapterName = description.Name;
         DedicatedVideoMemoryBytes = description.DedicatedVideoMemoryBytes;
-        SharedSystemMemoryBytes = description.SharedSystemMemoryBytes;
         IsIntegrated = isIntegrated;
         this.adapter3 = adapter3;
         this.device = device;
@@ -308,7 +305,7 @@ internal sealed unsafe class D3D12Device : IDisposable
         var resIid = IID_ID3D12Resource;
         nint res = 0;
         CheckHr(CreateCommittedResource(device, &heap, 0, &desc, initialState, 0, &resIid, &res));
-        return new GpuBuffer(res, aligned, initialState);
+        return new GpuBuffer(res, initialState);
     }
 
     public GpuBuffer CreateDefaultBuffer(ulong sizeBytes, bool allowUav = true) =>

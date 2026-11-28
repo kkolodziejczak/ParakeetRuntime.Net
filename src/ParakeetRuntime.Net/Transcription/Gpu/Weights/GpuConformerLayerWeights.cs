@@ -6,20 +6,18 @@ internal sealed record GpuConformerLayerWeights(
     GpuFeedForwardWeights FeedForward1, GpuSelfAttentionWeights Attention, GpuConvolutionModuleWeights Convolution,
     GpuFeedForwardWeights FeedForward2, GpuNormWeights OutputNorm)
 {
-    private const float BatchNormEpsilon = 1e-5f;
-
     public static GpuConformerLayerWeights Upload(GpuWeightUpload upload, Gguf g, int index, int width)
     {
         string p = $"encoder.layers.{index}.";
-        var (batchNormScale, batchNormShift) = FoldedBatchNorm(g, p, width);
+        var batchNorm = FoldedBatchNorm.Read(g, p + "conv.batch_norm.", width);
         var feedForward1Norm = GpuNormWeights.Upload(upload, g, p + "norm_feed_forward1");
         var attentionNorm = GpuNormWeights.Upload(upload, g, p + "norm_self_att");
         var convolutionNorm = GpuNormWeights.Upload(upload, g, p + "norm_conv");
         var feedForward2Norm = GpuNormWeights.Upload(upload, g, p + "norm_feed_forward2");
         var outputNorm = GpuNormWeights.Upload(upload, g, p + "norm_out");
         ulong depthwise = upload.AppendFloats(g.Floats(p + "conv.depthwise_conv.weight"));
-        ulong scale = upload.AppendFloats(batchNormScale);
-        ulong shift = upload.AppendFloats(batchNormShift);
+        ulong scale = upload.AppendFloats(batchNorm.Scale);
+        ulong shift = upload.AppendFloats(batchNorm.Shift);
         ulong positionBiasU = upload.AppendFloats(g.Floats(p + "self_attn.pos_bias_u"));
         ulong positionBiasV = upload.AppendFloats(g.Floats(p + "self_attn.pos_bias_v"));
         var feedForward1In = upload.StreamQ8(p + "feed_forward1.linear1.weight");
@@ -38,23 +36,4 @@ internal sealed record GpuConformerLayerWeights(
             new GpuFeedForwardWeights(feedForward2Norm, feedForward2In, feedForward2Out),
             outputNorm);
     }
-
-    private static (float[] Scale, float[] Shift) FoldedBatchNorm(Gguf g, string layer, int width)
-    {
-        var w = g.Floats(layer + "conv.batch_norm.weight");
-        var b = g.Floats(layer + "conv.batch_norm.bias");
-        var mean = g.Floats(layer + "conv.batch_norm.running_mean");
-        var variance = g.Floats(layer + "conv.batch_norm.running_var");
-        Require.That(AllHaveLength(width, w, b, mean, variance), $"Invalid {layer}batch_norm shape.");
-        var scale = new float[width];
-        var shift = new float[width];
-        for (int c = 0; c < width; c++)
-        {
-            scale[c] = w[c] / MathF.Sqrt(variance[c] + BatchNormEpsilon);
-            shift[c] = b[c] - mean[c] * scale[c];
-        }
-        return (scale, shift);
-    }
-
-    private static bool AllHaveLength(int length, params float[][] tensors) => tensors.All(tensor => tensor.Length == length);
 }
