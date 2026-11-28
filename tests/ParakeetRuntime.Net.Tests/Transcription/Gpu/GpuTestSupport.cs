@@ -2,6 +2,9 @@ using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 
+[CollectionDefinition(nameof(OneGpuTestAtATime), DisableParallelization = true)]
+public sealed class OneGpuTestAtATime;
+
 internal static class GpuTestSupport
 {
     private static readonly Lazy<List<GpuAdapterInfo>> EligibleAdapters = new(() =>

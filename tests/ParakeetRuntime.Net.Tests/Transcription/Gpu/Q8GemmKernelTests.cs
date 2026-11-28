@@ -6,6 +6,7 @@ using ParakeetRuntime.Net.Transcription.ModelFile;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 
+[Collection(nameof(OneGpuTestAtATime))]
 public sealed class Q8GemmKernelTests
 {
     private static readonly (string Entry, int Tile)[] Q8Kernels =

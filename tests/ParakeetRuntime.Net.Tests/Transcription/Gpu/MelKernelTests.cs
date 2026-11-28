@@ -4,6 +4,7 @@ using ParakeetRuntime.Net.Transcription;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 
+[Collection(nameof(OneGpuTestAtATime))]
 public sealed class MelKernelTests
 {
     [GpuTheory]

@@ -2,6 +2,7 @@ using ParakeetRuntime.Net.Tests.Conditions;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 
+[Collection(nameof(OneGpuTestAtATime))]
 public sealed class SubsamplingKernelTests
 {
     [GpuFact]
