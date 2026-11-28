@@ -44,8 +44,8 @@ internal static unsafe class GemmBench
         }
         if (variants.Count == 0)
         {
-            variants.Add(new Variant("Q8GemmSmallMain", ParakeetGpu.Q8GemmSmallTile, null));
-            variants.Add(new Variant("Q8GemmMain", ParakeetGpu.Q8GemmLargeTile, null));
+            variants.Add(new Variant("Q8GemmSmallMain", GpuQ8Gemm.SmallTile, null));
+            variants.Add(new Variant("Q8GemmMain", GpuQ8Gemm.LargeTile, null));
         }
         var frameCounts = (Value("--frames") ?? "1500,250").Split(',').Select(int.Parse).ToArray();
         var device = Value("--device") ?? "gpu";
