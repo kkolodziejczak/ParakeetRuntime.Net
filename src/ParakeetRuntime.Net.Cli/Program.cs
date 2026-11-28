@@ -1,6 +1,6 @@
-using ParakeetRuntime.Net.Cli;
 using ParakeetRuntime.Net.Cli.Benchmarks;
 using ParakeetRuntime.Net.Cli.Commands;
+using ParakeetRuntime.Net.Cli;
 
 if (args is ["--version"])
 {

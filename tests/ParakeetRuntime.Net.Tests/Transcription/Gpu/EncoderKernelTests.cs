@@ -1,3 +1,4 @@
+using ParakeetRuntime.Net.Tests.Conditions;
 using ParakeetRuntime.Net.Transcription.Cpu.Kernels;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;

@@ -1,11 +1,13 @@
 using ParakeetRuntime.Net.Transcription;
+
 namespace ParakeetRuntime.Net.Recording;
 
 /// <summary>
-/// Records from a microphone into memory, as 16 kHz mono samples ready for <see cref="SpeechEngine.TranscribeAsync"/>.
-/// Windows converts the microphone's own format; nothing is written to disk.
+/// Records from the computer's microphones into memory, as 16 kHz mono samples ready for
+/// <see cref="ISpeechEngine.TranscribeAsync"/>. Windows converts the microphone's own format; nothing is
+/// written to disk. It holds no state, so one instance can serve the whole app.
 /// </summary>
-public static class Microphone
+public sealed class Microphone : IMicrophone
 {
     private static readonly TimeSpan DefaultLongest = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan StartAndStopPatience = TimeSpan.FromSeconds(5);
@@ -15,10 +17,10 @@ public static class Microphone
     /// </summary>
     /// <returns>The microphones; empty when there are none.</returns>
     /// <exception cref="IOException">Windows' audio service could not be asked.</exception>
-    public static IReadOnlyList<MicrophoneDevice> Devices() => WasapiInterop.OnItsOwnComThread(CaptureDevices.Active);
+    public IReadOnlyList<MicrophoneDevice> Devices() => WasapiInterop.OnItsOwnComThread(CaptureDevices.Active);
 
     /// <summary>
-    /// Starts recording. Recording runs on its own thread until <see cref="MicrophoneRecording.Stop"/>, until
+    /// Starts recording. Recording runs on its own thread until <see cref="IMicrophoneRecording.Stop"/>, until
     /// <paramref name="longest"/> is reached, or until the microphone fails.
     /// </summary>
     /// <param name="device">The microphone, from <see cref="Devices"/>; Windows' default microphone when omitted.</param>
@@ -27,7 +29,7 @@ public static class Microphone
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="longest"/> is zero or negative.</exception>
     /// <exception cref="IOException">There is no microphone, the chosen one is no longer connected, or it did not start within 5 seconds. The message says which.</exception>
     /// <exception cref="UnauthorizedAccessException">Windows' privacy settings do not let this app use the microphone.</exception>
-    public static MicrophoneRecording StartRecording(MicrophoneDevice? device = null, TimeSpan? longest = null)
+    public IMicrophoneRecording StartRecording(MicrophoneDevice? device = null, TimeSpan? longest = null)
     {
         var cap = longest ?? DefaultLongest;
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(cap, TimeSpan.Zero, nameof(longest));

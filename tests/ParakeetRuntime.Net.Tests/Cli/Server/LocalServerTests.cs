@@ -1,4 +1,3 @@
-using System.IO.Abstractions.TestingHelpers;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Net;
@@ -9,6 +8,7 @@ using ParakeetRuntime.Net.Cli.Server.Models;
 using ParakeetRuntime.Net.Cli.Server.Views;
 using ParakeetRuntime.Net.Cli.Server;
 using ParakeetRuntime.Net.Models;
+using ParakeetRuntime.Net.Testing;
 using ParakeetRuntime.Net.Tests.AudioConversion;
 using ParakeetRuntime.Net.Transcription;
 
@@ -20,20 +20,15 @@ public sealed class LocalServerTests : IAsyncDisposable
     private static readonly SpeechModelFile TinyModel = new(
         new Uri("https://models.example/tiny.gguf"), "tiny.gguf", ModelBytes.Length, Convert.ToHexStringLower(SHA256.HashData(ModelBytes)));
 
-    private readonly MockFileSystem files = new();
-    private readonly SpeechModel model;
-    private readonly FakeRecognizer recognizer = new();
+    private readonly FakeSpeechModel model = new() { IsInstalled = false, Folder = @"C:\models", Pinned = TinyModel, Otherwise = "Hello there." };
     private readonly List<IAsyncDisposable> servers = [];
 
-    public LocalServerTests()
-    {
-        files.AddFile(@"C:\copy\tiny.gguf", new MockFileData(ModelBytes));
-        model = new SpeechModel(@"C:\models", TinyModel, files);
-    }
+    private FakeSpeechEngine Engine => model.LoadedEngines.Single();
 
     public async ValueTask DisposeAsync()
     {
-        recognizer.Release();
+        foreach (var engine in model.LoadedEngines)
+            engine.ReleaseTranscriptions();
         foreach (var server in servers)
             await server.DisposeAsync();
     }
@@ -62,7 +57,7 @@ public sealed class LocalServerTests : IAsyncDisposable
 
         using var health = await ReadyHealthAsync(client);
 
-        Assert.Equal("CPU (test)", health.RootElement.GetProperty("backend").GetString());
+        Assert.Equal("Fake (CPU)", health.RootElement.GetProperty("backend").GetString());
         Assert.True(health.RootElement.GetProperty("model").GetProperty("installed").GetBoolean());
     }
 
@@ -154,12 +149,12 @@ public sealed class LocalServerTests : IAsyncDisposable
     public async Task Polish_text_comes_back_as_plain_UTF_8_in_the_JSON()
     {
         await InstallTheModelAsync();
-        recognizer.Text = "Zażółć gęślą jaźń.";
+        model.Otherwise = "ZaÅ¼Ã³Å‚Ä‡ gÄ™Å›lÄ… jaÅºÅ„.";
         using var client = await StartReadyAsync();
 
         using var response = await client.PostAsync("/v1/audio/transcriptions", Upload(Wav(seconds: 1)));
 
-        Assert.Contains("\"Zażółć gęślą jaźń.\"", Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync()));
+        Assert.Contains("\"ZaÅ¼Ã³Å‚Ä‡ gÄ™Å›lÄ… jaÅºÅ„.\"", Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync()));
     }
 
     [Fact]
@@ -205,7 +200,7 @@ public sealed class LocalServerTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
-        Assert.Empty(recognizer.Calls);
+        Assert.All(model.LoadedEngines, engine => Assert.Empty(engine.Requests));
     }
 
     [Theory]
@@ -314,7 +309,7 @@ public sealed class LocalServerTests : IAsyncDisposable
         Assert.Equal(status, (int)response.StatusCode);
         Assert.Equal(code, reply.RootElement.GetProperty("error").GetProperty("code").GetString());
         Assert.False(string.IsNullOrWhiteSpace(reply.RootElement.GetProperty("error").GetProperty("message").GetString()));
-        Assert.Empty(recognizer.Calls);
+        Assert.All(model.LoadedEngines, engine => Assert.Empty(engine.Requests));
     }
 
     [Fact]
@@ -335,15 +330,15 @@ public sealed class LocalServerTests : IAsyncDisposable
     {
         await InstallTheModelAsync();
         using var client = await StartReadyAsync();
-        recognizer.HoldEachCall();
+        Engine.HoldTranscriptions();
 
         var running = client.PostAsync("/v1/audio/transcriptions", Upload(Wav(seconds: 1)));
-        await recognizer.FirstCallStarted.WaitAsync(TimeSpan.FromSeconds(10));
+        await Engine.WaitForRequestsAsync().WaitAsync(TimeSpan.FromSeconds(10));
         var waiting = client.PostAsync("/v1/audio/transcriptions", Upload(Wav(seconds: 1)));
         await Task.Delay(300);
         using var third = await client.PostAsync("/v1/audio/transcriptions", Upload(Wav(seconds: 1)));
         using var busy = await JsonOf(third);
-        recognizer.Release();
+        Engine.ReleaseTranscriptions();
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, third.StatusCode);
         Assert.Equal("busy", busy.RootElement.GetProperty("error").GetProperty("code").GetString());
@@ -356,16 +351,16 @@ public sealed class LocalServerTests : IAsyncDisposable
     {
         await InstallTheModelAsync();
         using var client = await StartReadyAsync();
-        recognizer.HoldEachCall();
+        Engine.HoldTranscriptions();
         var running = client.PostAsync("/v1/audio/transcriptions", Upload(Wav(seconds: 1)));
-        await recognizer.FirstCallStarted.WaitAsync(TimeSpan.FromSeconds(10));
+        await Engine.WaitForRequestsAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
         using (var givingUp = new CancellationTokenSource(TimeSpan.FromMilliseconds(300)))
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.PostAsync("/v1/audio/transcriptions", Upload(Wav(seconds: 1)), givingUp.Token));
         await Task.Delay(300);
         var next = client.PostAsync("/v1/audio/transcriptions", Upload(Wav(seconds: 1)));
         await Task.Delay(300);
-        recognizer.Release();
+        Engine.ReleaseTranscriptions();
 
         Assert.Equal(HttpStatusCode.OK, (await running).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await next).StatusCode);
@@ -406,7 +401,8 @@ public sealed class LocalServerTests : IAsyncDisposable
     public async Task A_model_that_fails_to_load_is_reported_in_health()
     {
         await InstallTheModelAsync();
-        using var client = await StartAsync(load: _ => throw new InvalidDataException("The model file is damaged."));
+        model.LoadFailure = new InvalidDataException("The model file is damaged.");
+        using var client = await StartAsync();
 
         var health = await WaitForStatusAsync(client, "failed");
 
@@ -417,17 +413,16 @@ public sealed class LocalServerTests : IAsyncDisposable
     public async Task After_a_failed_load_the_pages_request_loads_the_installed_model_again()
     {
         await InstallTheModelAsync();
-        var loads = 0;
-        using var client = await StartAsync(load: _ => ++loads == 1
-            ? throw new InvalidDataException("The GPU was reset.")
-            : Task.FromResult(new SpeechEngine(recognizer)));
+        model.LoadFailure = new InvalidDataException("The GPU was reset.");
+        using var client = await StartAsync();
         (await WaitForStatusAsync(client, "failed")).Dispose();
+        model.LoadFailure = null;
 
         using var again = await client.SendAsync(DownloadRequest(client.BaseAddress!.GetLeftPart(UriPartial.Authority), withHeader: true));
         using var health = await ReadyHealthAsync(client);
 
         Assert.Equal(HttpStatusCode.Accepted, again.StatusCode);
-        Assert.Equal(2, loads);
+        Assert.Single(model.LoadedEngines);
     }
 
     private static HttpRequestMessage DownloadRequest(string origin, bool withHeader)
@@ -439,7 +434,7 @@ public sealed class LocalServerTests : IAsyncDisposable
         return request;
     }
 
-    private Task InstallTheModelAsync() => model.InstallFromFileAsync(@"C:\copy\tiny.gguf", null, CancellationToken.None);
+    private Task InstallTheModelAsync() => model.EnsureInstalledAsync();
 
     private async Task<HttpClient> StartReadyAsync(long uploadByteLimit = 256L << 20, TimeSpan? uploadDeadline = null)
     {
@@ -448,14 +443,10 @@ public sealed class LocalServerTests : IAsyncDisposable
         return client;
     }
 
-    private async Task<HttpClient> StartAsync(Func<CancellationToken, Task<SpeechEngine>>? load = null, long uploadByteLimit = 256L << 20, TimeSpan? uploadDeadline = null)
+    private async Task<HttpClient> StartAsync(long uploadByteLimit = 256L << 20, TimeSpan? uploadDeadline = null)
     {
         var port = FreePort();
-        var settings = new ServerSettings(
-            port,
-            model,
-            load ?? (_ => Task.FromResult(new SpeechEngine(recognizer))),
-            (progress, cancellationToken) => model.InstallFromFileAsync(@"C:\copy\tiny.gguf", progress, cancellationToken))
+        var settings = new ServerSettings(port, model, new SpeechEngineOptions())
         {
             UploadByteLimit = uploadByteLimit,
             UploadDeadline = uploadDeadline ?? TimeSpan.FromMinutes(1),
@@ -520,32 +511,5 @@ public sealed class LocalServerTests : IAsyncDisposable
     {
         var data = new byte[(int)(seconds * 16_000) * 2];
         return [.. WavAudioTests.WavHeader(1, 16, 1, 16_000, (uint)data.Length), .. data];
-    }
-
-    private sealed class FakeRecognizer : IUtteranceRecognizer
-    {
-        private readonly ManualResetEventSlim released = new(initialState: true);
-        private readonly TaskCompletionSource firstCallStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public List<int> Calls { get; } = [];
-        public string Text { get; set; } = "Hello there.";
-        public Task FirstCallStarted => firstCallStarted.Task;
-        public string BackendName => "CPU (test)";
-        public bool IsUsingGpu => false;
-
-        public void HoldEachCall() => released.Reset();
-
-        public void Release() => released.Set();
-
-        public string Transcribe(float[] samples16KhzMono)
-        {
-            lock (Calls)
-                Calls.Add(samples16KhzMono.Length);
-            firstCallStarted.TrySetResult();
-            released.Wait();
-            return Text;
-        }
-
-        public void Dispose() { }
     }
 }

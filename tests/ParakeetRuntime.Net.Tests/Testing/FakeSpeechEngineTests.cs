@@ -1,0 +1,127 @@
+using ParakeetRuntime.Net.Testing;
+using ParakeetRuntime.Net.Tests.AudioConversion;
+
+namespace ParakeetRuntime.Net.Tests.Testing;
+
+public sealed class FakeSpeechEngineTests : IDisposable
+{
+    private readonly string folder = Path.Combine(Path.GetTempPath(), $"parakeet-fake-{Guid.NewGuid():N}");
+
+    public FakeSpeechEngineTests() => Directory.CreateDirectory(folder);
+
+    public void Dispose() => Directory.Delete(folder, recursive: true);
+
+    private string SilentWav(string name, double seconds = 0.5)
+    {
+        var data = new byte[(int)(seconds * 16_000) * 2];
+        var path = Path.Combine(folder, name);
+        File.WriteAllBytes(path, [.. WavAudioTests.WavHeader(1, 16, 1, 16_000, (uint)data.Length), .. data]);
+        return path;
+    }
+
+    [Fact]
+    public async Task A_key_that_is_a_file_name_answers_for_that_name_in_any_folder()
+    {
+        using var engine = new FakeSpeechEngine(new Dictionary<string, string> { ["hello.wav"] = "Hello there." });
+
+        var text = await engine.TranscribeWavAsync(SilentWav("hello.wav"));
+
+        Assert.Equal("Hello there.", text);
+    }
+
+    [Fact]
+    public async Task A_key_with_a_folder_answers_only_for_that_path()
+    {
+        var path = SilentWav("hello.wav");
+        Directory.CreateDirectory(Path.Combine(folder, "other"));
+        var elsewhere = SilentWav(Path.Combine("other", "hello.wav"));
+        using var engine = new FakeSpeechEngine(new Dictionary<string, string> { [path] = "Hello there." }) { Otherwise = "unknown" };
+
+        Assert.Equal("Hello there.", await engine.TranscribeWavAsync(path));
+        Assert.Equal("unknown", await engine.TranscribeWavAsync(elsewhere));
+    }
+
+    [Fact]
+    public async Task A_file_stream_is_matched_by_its_name_and_other_audio_gets_Otherwise()
+    {
+        using var engine = new FakeSpeechEngine(new Dictionary<string, string> { ["hello.wav"] = "Hello there." }) { Otherwise = "unknown" };
+        await using var file = File.OpenRead(SilentWav("hello.wav"));
+
+        Assert.Equal("Hello there.", await engine.TranscribeWavAsync(file));
+        Assert.Equal("unknown", await engine.TranscribeAsync(new float[1600]));
+    }
+
+    [Fact]
+    public async Task Every_request_is_recorded_with_its_16_kHz_samples()
+    {
+        using var engine = new FakeSpeechEngine();
+        var path = SilentWav("half-second.wav");
+
+        await engine.TranscribeWavAsync(path);
+        await engine.TranscribeAsync(new float[100]);
+
+        Assert.Collection(engine.Requests,
+            first => Assert.Equal((path, 8_000), (first.WavPath, first.Samples16KhzMono.Length)),
+            second => Assert.Equal((null, 100), (second.WavPath, second.Samples16KhzMono.Length)));
+    }
+
+    [Fact]
+    public async Task A_file_that_is_not_WAV_is_refused_as_the_real_engine_refuses_it()
+    {
+        var mp3 = Path.Combine(folder, "song.wav");
+        await File.WriteAllBytesAsync(mp3, "ID3 an mp3 file"u8.ToArray());
+        using var engine = new FakeSpeechEngine();
+
+        var refused = await Assert.ThrowsAsync<InvalidDataException>(() => engine.TranscribeWavAsync(mp3));
+
+        Assert.Contains("not a WAV file", refused.Message);
+        Assert.Empty(engine.Requests);
+    }
+
+    [Fact]
+    public async Task A_missing_file_is_FileNotFoundException()
+    {
+        using var engine = new FakeSpeechEngine();
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => engine.TranscribeWavAsync(Path.Combine(folder, "missing.wav")));
+    }
+
+    [Fact]
+    public async Task A_held_transcription_finishes_only_when_released()
+    {
+        using var engine = new FakeSpeechEngine { Otherwise = "done" };
+        engine.HoldTranscriptions();
+
+        var transcribing = engine.TranscribeAsync(new float[10]);
+        await engine.WaitForRequestsAsync(1).WaitAsync(TimeSpan.FromSeconds(10));
+        var finishedWhileHeld = transcribing.IsCompleted;
+        engine.ReleaseTranscriptions();
+
+        Assert.False(finishedWhileHeld);
+        Assert.Equal("done", await transcribing.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task A_failure_is_thrown_after_the_request_is_recorded()
+    {
+        using var engine = new FakeSpeechEngine { TranscribeFailure = new InvalidOperationException("The GPU was reset.") };
+
+        var failed = await Assert.ThrowsAsync<InvalidOperationException>(() => engine.TranscribeAsync(new float[10]));
+
+        Assert.Equal("The GPU was reset.", failed.Message);
+        Assert.Single(engine.Requests);
+    }
+
+    [Fact]
+    public async Task A_disposed_engine_throws_ObjectDisposedException_and_a_cancelled_call_is_cancelled()
+    {
+        var engine = new FakeSpeechEngine();
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => engine.TranscribeAsync(new float[10], cancelled.Token));
+        engine.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => engine.TranscribeAsync(new float[10]));
+        Assert.True(engine.IsDisposed);
+    }
+}

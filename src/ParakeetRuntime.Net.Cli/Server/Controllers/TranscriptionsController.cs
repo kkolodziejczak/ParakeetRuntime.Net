@@ -35,7 +35,7 @@ internal sealed class TranscriptionsController(ModelState state, UploadLimits li
         }
     }
 
-    private async Task TranscribeUploadAsync(HttpContext context, SpeechEngine engine)
+    private async Task TranscribeUploadAsync(HttpContext context, ISpeechEngine engine)
     {
         try
         {
@@ -52,7 +52,7 @@ internal sealed class TranscriptionsController(ModelState state, UploadLimits li
         }
     }
 
-    private static async Task<string> TranscribeUnlessStoppingAsync(SpeechEngine engine, float[] samples, CancellationToken aborted)
+    private static async Task<string> TranscribeUnlessStoppingAsync(ISpeechEngine engine, float[] samples, CancellationToken aborted)
     {
         try
         {

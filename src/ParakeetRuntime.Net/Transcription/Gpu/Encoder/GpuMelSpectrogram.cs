@@ -1,5 +1,6 @@
 using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 using ParakeetRuntime.Net.Transcription.Gpu.Weights;
+
 namespace ParakeetRuntime.Net.Transcription.Gpu.Encoder;
 
 internal sealed class GpuMelSpectrogram(D3D12Device gpu, GpuPipelines pipelines, GpuBuffer floats, GpuMelWeights weights, Mel mel)

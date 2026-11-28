@@ -1,37 +1,18 @@
 using System.Runtime.CompilerServices;
 using ParakeetRuntime.Net.Models;
+using ParakeetRuntime.Net.Tests.Conditions;
 using ParakeetRuntime.Net.Tests.Transcription.Gpu;
 using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 using ParakeetRuntime.Net.Transcription;
 
 namespace ParakeetRuntime.Net.Tests.Transcription;
 
-internal sealed class InstalledModelFactAttribute : FactAttribute
-{
-    public InstalledModelFactAttribute()
-    {
-        if (!SpeechModel.Default().IsInstalled)
-            Skip = "The speech model is not installed on this machine.";
-    }
-}
-
-internal sealed class InstalledModelAndGpuFactAttribute : FactAttribute
-{
-    public InstalledModelAndGpuFactAttribute()
-    {
-        if (!SpeechModel.Default().IsInstalled)
-            Skip = "The speech model is not installed on this machine.";
-        else if (!GpuTestSupport.HasDiscreteGpu)
-            Skip = "No eligible discrete D3D12 GPU available on this machine.";
-    }
-}
-
 public sealed class SpeechEngineTests
 {
     [InstalledModelFact]
     public async Task An_engine_told_not_to_use_the_GPU_runs_on_the_CPU_and_says_so()
     {
-        using var engine = await SpeechEngine.LoadAsync(SpeechModel.Default(), new SpeechEngineOptions(UseGpu: false));
+        using var engine = await SpeechModel.Default().LoadAsync(new SpeechEngineOptions(UseGpu: false));
 
         Assert.False(engine.IsUsingGpu);
         Assert.StartsWith("CPU", engine.Backend);
@@ -40,7 +21,7 @@ public sealed class SpeechEngineTests
     [InstalledModelFact]
     public async Task An_engine_loaded_with_defaults_never_runs_on_an_integrated_gpu()
     {
-        using var engine = await SpeechEngine.LoadAsync(SpeechModel.Default());
+        using var engine = await SpeechModel.Default().LoadAsync();
 
         if (engine.IsUsingGpu)
         {
@@ -58,7 +39,7 @@ public sealed class SpeechEngineTests
             if (device is not { IsIntegrated: true })
                 continue;
             device.Dispose();
-            using var engine = await SpeechEngine.LoadAsync(SpeechModel.Default(), new SpeechEngineOptions(GpuNameContains: adapter.Name));
+            using var engine = await SpeechModel.Default().LoadAsync(new SpeechEngineOptions(GpuNameContains: adapter.Name));
             Assert.True(engine.IsUsingGpu);
             Assert.Contains(adapter.Name, engine.Backend);
         }
@@ -67,7 +48,7 @@ public sealed class SpeechEngineTests
     [InstalledModelAndGpuFact]
     public async Task An_engine_loaded_with_defaults_uses_a_GPU_and_names_it()
     {
-        using var engine = await SpeechEngine.LoadAsync(SpeechModel.Default());
+        using var engine = await SpeechModel.Default().LoadAsync();
 
         Assert.True(engine.IsUsingGpu);
         Assert.StartsWith("GPU: ", engine.Backend);
@@ -76,7 +57,7 @@ public sealed class SpeechEngineTests
     [InstalledModelFact]
     public async Task An_engine_asked_for_a_GPU_no_adapter_matches_falls_back_to_the_CPU()
     {
-        using var engine = await SpeechEngine.LoadAsync(SpeechModel.Default(), new SpeechEngineOptions(GpuNameContains: "no adapter is called this"));
+        using var engine = await SpeechModel.Default().LoadAsync(new SpeechEngineOptions(GpuNameContains: "no adapter is called this"));
 
         Assert.False(engine.IsUsingGpu);
         Assert.StartsWith("CPU", engine.Backend);
@@ -179,7 +160,7 @@ public sealed class SpeechEngineMemoryTests
     {
         var beforeLoad = GC.GetTotalMemory(forceFullCollection: true);
 
-        using var engine = await SpeechEngine.LoadAsync(SpeechModel.Default());
+        using var engine = await SpeechModel.Default().LoadAsync();
 
         Assert.True(GC.GetTotalMemory(forceFullCollection: false) - beforeLoad < 16L << 20);
     }

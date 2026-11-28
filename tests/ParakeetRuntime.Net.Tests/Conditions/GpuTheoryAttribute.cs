@@ -1,4 +1,6 @@
-namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
+using ParakeetRuntime.Net.Tests.Transcription.Gpu;
+
+namespace ParakeetRuntime.Net.Tests.Conditions;
 
 internal sealed class GpuTheoryAttribute : TheoryAttribute
 {

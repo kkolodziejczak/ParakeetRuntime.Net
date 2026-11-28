@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\ParakeetRuntime.Net\ParakeetRuntime.Net.csproj" />
     <ProjectReference Include="..\..\src\ParakeetRuntime.Net.Cli\ParakeetRuntime.Net.Cli.csproj" />
+    <ProjectReference Include="..\..\src\ParakeetRuntime.Net.Testing\ParakeetRuntime.Net.Testing.csproj" />
   </ItemGroup>
 
 </Project>

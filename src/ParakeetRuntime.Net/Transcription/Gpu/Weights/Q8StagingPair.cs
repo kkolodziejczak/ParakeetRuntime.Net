@@ -1,4 +1,5 @@
 using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
+
 namespace ParakeetRuntime.Net.Transcription.Gpu.Weights;
 
 internal sealed unsafe class Q8StagingPair

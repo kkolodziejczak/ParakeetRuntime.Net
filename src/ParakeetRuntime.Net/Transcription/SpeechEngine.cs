@@ -1,12 +1,13 @@
 using ParakeetRuntime.Net.AudioConversion;
 using ParakeetRuntime.Net.Models;
+
 namespace ParakeetRuntime.Net.Transcription;
 
 /// <summary>
-/// Runs NVIDIA Parakeet TDT 0.6B v3 inside the calling process. It transcribes one utterance at a
-/// time, and each transcription runs on the thread pool, so callers never block.
+/// Runs NVIDIA Parakeet TDT 0.6B v3 inside the calling process, loaded by <see cref="SpeechModel.LoadAsync"/>.
+/// It transcribes one utterance at a time, and each transcription runs on the thread pool, so callers never block.
 /// </summary>
-public sealed class SpeechEngine : IDisposable
+public sealed class SpeechEngine : ISpeechEngine
 {
     private IUtteranceRecognizer? modelUntilDisposed;
     private readonly SemaphoreSlim oneAtATime = new(1, 1);
@@ -18,21 +19,9 @@ public sealed class SpeechEngine : IDisposable
         IsUsingGpu = model.IsUsingGpu;
     }
 
-    /// <summary>
-    /// Loads an installed model into memory. This reads the whole model file and takes a few seconds.
-    /// </summary>
-    /// <param name="speechModel">The installed model to load.</param>
-    /// <param name="options">Where the model runs; on a usable discrete GPU, else the CPU, when omitted.</param>
-    /// <param name="cancellationToken">Cancels the load before it starts.</param>
-    /// <returns>An engine ready to transcribe.</returns>
-    /// <exception cref="FileNotFoundException">The model is not installed; see <see cref="SpeechModel.IsInstalled"/>.</exception>
-    /// <exception cref="InvalidDataException">The model file is damaged or is not a Parakeet GGUF file.</exception>
-    public static async Task<SpeechEngine> LoadAsync(SpeechModel speechModel, SpeechEngineOptions? options = null, CancellationToken cancellationToken = default)
+    internal static async Task<SpeechEngine> LoadAsync(string modelPath, SpeechEngineOptions options, CancellationToken cancellationToken)
     {
-        if (!speechModel.IsInstalled)
-            throw new FileNotFoundException($"The speech model is not installed ({speechModel.Path}).", speechModel.Path);
-        var chosen = options ?? new SpeechEngineOptions();
-        var model = await Task.Run(() => new ParakeetModel(speechModel.Path, chosen.UseGpu, chosen.GpuNameContains), cancellationToken).ConfigureAwait(false);
+        var model = await Task.Run(() => new ParakeetModel(modelPath, options.UseGpu, options.GpuNameContains), cancellationToken).ConfigureAwait(false);
         ReturnTheLoadsTemporaryArrays(model);
         return new SpeechEngine(model);
     }

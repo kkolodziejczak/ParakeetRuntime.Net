@@ -12,6 +12,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="ParakeetRuntime.Net.Tests" />
     <InternalsVisibleTo Include="parakeet-runtime" />
+    <InternalsVisibleTo Include="ParakeetRuntime.Net.Testing" />
   </ItemGroup>
 
   <ItemGroup>

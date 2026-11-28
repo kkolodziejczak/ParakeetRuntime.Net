@@ -4,7 +4,7 @@ namespace ParakeetRuntime.Net.Cli.Commands;
 
 internal static class DownloadCommand
 {
-    public static async Task<int> RunAsync(string? from, SpeechModel model, TextWriter errors, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(string? from, ISpeechModel model, TextWriter errors, CancellationToken cancellationToken)
     {
         if (from is null && model.IsInstalled)
         {
@@ -26,7 +26,7 @@ internal static class DownloadCommand
         }
     }
 
-    private static Task InstallAsync(string? from, SpeechModel model, TextWriter errors, CancellationToken cancellationToken) => from is null
+    private static Task InstallAsync(string? from, ISpeechModel model, TextWriter errors, CancellationToken cancellationToken) => from is null
         ? model.EnsureInstalledAsync(new PercentProgress(errors, "Downloading the speech model"), cancellationToken)
         : model.InstallFromFileAsync(from, new PercentProgress(errors, "Installing the speech model"), cancellationToken);
 

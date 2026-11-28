@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 Walks the owner through the manual acceptance checks of a release build before it is tagged.
 
@@ -454,11 +454,11 @@ try {
         "<configuration><packageSources><clear /><add key=""release"" value=""$Release"" /><add key=""nuget.org"" value=""https://api.nuget.org/v3/index.json"" /></packageSources></configuration>" |
             Set-Content (Join-Path $app 'nuget.config') -Encoding UTF8
         @"
-using ParakeetRuntime.Net;
+using ParakeetRuntime.Net.Models;
 
 var model = SpeechModel.Default();
 await model.EnsureInstalledAsync();
-using var engine = await SpeechEngine.LoadAsync(model);
+using var engine = await model.LoadAsync();
 string text = await engine.TranscribeWavAsync(@"$(Clip $en)");
 Console.WriteLine(text);
 "@ | Set-Content (Join-Path $app 'Program.cs') -Encoding UTF8

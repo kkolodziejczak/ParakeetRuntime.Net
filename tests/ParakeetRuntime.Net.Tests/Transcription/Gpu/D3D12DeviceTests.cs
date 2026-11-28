@@ -1,3 +1,4 @@
+using ParakeetRuntime.Net.Tests.Conditions;
 using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 using static ParakeetRuntime.Net.Transcription.Gpu.Direct3D.D3D12Native;
 

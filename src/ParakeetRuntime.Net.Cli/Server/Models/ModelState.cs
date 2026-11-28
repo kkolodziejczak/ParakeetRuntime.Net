@@ -10,9 +10,9 @@ internal sealed class ModelState(ServerSettings settings, string version) : IAsy
     private double progress;
     private string? error;
     private Task work = Task.CompletedTask;
-    private volatile SpeechEngine? engine;
+    private volatile ISpeechEngine? engine;
 
-    public SpeechEngine? Engine => engine;
+    public ISpeechEngine? Engine => engine;
 
     public HealthReply Snapshot()
     {
@@ -29,7 +29,7 @@ internal sealed class ModelState(ServerSettings settings, string version) : IAsy
 
     public bool TryStartInstall() => TryStart(settings.Model.IsInstalled ? "loading" : "downloading", async () =>
     {
-        await settings.InstallModel(new ProgressInto(this), stopping.Token);
+        await settings.Model.EnsureInstalledAsync(new ProgressInto(this), stopping.Token);
         await LoadAsync();
     });
 
@@ -65,7 +65,7 @@ internal sealed class ModelState(ServerSettings settings, string version) : IAsy
     {
         lock (gate)
             status = "loading";
-        var loaded = await settings.LoadEngine(stopping.Token);
+        var loaded = await settings.Model.LoadAsync(settings.Engine, stopping.Token);
         lock (gate)
         {
             engine = loaded;

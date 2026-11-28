@@ -1,5 +1,6 @@
 using System.IO.Abstractions;
 using System.Security.Cryptography;
+using ParakeetRuntime.Net.Transcription;
 
 namespace ParakeetRuntime.Net.Models;
 
@@ -12,7 +13,7 @@ namespace ParakeetRuntime.Net.Models;
 /// <param name="folder">The folder that holds the model file.</param>
 /// <param name="pinned">The file the folder must hold.</param>
 /// <param name="fileSystem">The file system to use; the real one when omitted.</param>
-public sealed class SpeechModel(string folder, SpeechModelFile pinned, IFileSystem? fileSystem = null)
+public sealed class SpeechModel(string folder, SpeechModelFile pinned, IFileSystem? fileSystem = null) : ISpeechModel
 {
     /// <summary>
     /// NVIDIA's own Q8_0 conversion of parakeet-tdt-0.6b-v3 at a fixed revision (713,975,456 bytes),
@@ -76,6 +77,21 @@ public sealed class SpeechModel(string folder, SpeechModelFile pinned, IFileSyst
 
     private void RecordVerified() => fs.File.WriteAllText(VerifiedPath, VerifiedRecord(fs.FileInfo.New(Path)));
 
+    /// <summary>
+    /// Loads the installed model into memory. This reads the whole model file and takes a few seconds.
+    /// </summary>
+    /// <param name="options">Where the model runs; on a usable discrete GPU, else the CPU, when omitted.</param>
+    /// <param name="cancellationToken">Cancels the load before it starts.</param>
+    /// <returns>A <see cref="SpeechEngine"/> ready to transcribe.</returns>
+    /// <exception cref="FileNotFoundException">The model is not installed; see <see cref="IsInstalled"/>.</exception>
+    /// <exception cref="InvalidDataException">The model file is damaged or is not a Parakeet GGUF file.</exception>
+    public async Task<ISpeechEngine> LoadAsync(SpeechEngineOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        if (!IsInstalled)
+            throw new FileNotFoundException($"The speech model is not installed ({Path}).", Path);
+        return await SpeechEngine.LoadAsync(Path, options ?? new SpeechEngineOptions(), cancellationToken).ConfigureAwait(false);
+    }
+
     private static readonly HttpClient SharedDownloadClient = new();
 
     /// <summary>
@@ -130,7 +146,7 @@ public sealed class SpeechModel(string folder, SpeechModelFile pinned, IFileSyst
     /// <exception cref="InvalidDataException">The file does not match the pinned size and SHA-256.</exception>
     /// <exception cref="IOException">The file could not be read.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
-    public async Task InstallFromFileAsync(string sourcePath, IProgress<double>? progress, CancellationToken cancellationToken)
+    public async Task InstallFromFileAsync(string sourcePath, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
     {
         if (fs.Path.GetFullPath(sourcePath).Equals(fs.Path.GetFullPath(Path), StringComparison.OrdinalIgnoreCase))
         {

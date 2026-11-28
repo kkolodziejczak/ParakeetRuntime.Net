@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.Intrinsics.X86;
-using ParakeetRuntime.Net.Transcription;
 using ParakeetRuntime.Net.Transcription.Cpu.Kernels;
 using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
+using ParakeetRuntime.Net.Transcription;
 
 namespace ParakeetRuntime.Net.Cli.Benchmarks.Corpus;
 

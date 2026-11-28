@@ -1,3 +1,4 @@
+using ParakeetRuntime.Net.Tests.Conditions;
 using ParakeetRuntime.Net.Transcription.Cpu.Kernels;
 using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 using ParakeetRuntime.Net.Transcription.ModelFile;

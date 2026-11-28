@@ -1,4 +1,5 @@
 using ParakeetRuntime.Net.AudioConversion;
+
 namespace ParakeetRuntime.Net.Transcription;
 
 internal static class QuietestPointCutter

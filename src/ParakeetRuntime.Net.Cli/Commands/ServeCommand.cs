@@ -1,5 +1,5 @@
-using ParakeetRuntime.Net.Cli.Server;
 using ParakeetRuntime.Net.Cli.Server.Models;
+using ParakeetRuntime.Net.Cli.Server;
 using ParakeetRuntime.Net.Models;
 using ParakeetRuntime.Net.Transcription;
 
@@ -7,11 +7,9 @@ namespace ParakeetRuntime.Net.Cli.Commands;
 
 internal static class ServeCommand
 {
-    public static async Task<int> RunAsync(int port, SpeechEngineOptions options, Action<string> openPage, SpeechModel model, TextWriter errors, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(int port, SpeechEngineOptions options, Action<string> openPage, ISpeechModel model, TextWriter errors, CancellationToken cancellationToken)
     {
-        var settings = new ServerSettings(port, model,
-            loading => SpeechEngine.LoadAsync(model, options, loading),
-            (progress, installing) => model.EnsureInstalledAsync(progress, installing));
+        var settings = new ServerSettings(port, model, options);
         try
         {
             await using var server = await LocalServer.StartAsync(settings, cancellationToken);
@@ -32,7 +30,7 @@ internal static class ServeCommand
         }
     }
 
-    private static void ShowHowToUse(LocalServer server, SpeechModel model, TextWriter errors)
+    private static void ShowHowToUse(LocalServer server, ISpeechModel model, TextWriter errors)
     {
         errors.WriteLine($"Serving on {server.Origin}/ until Ctrl+C. Transcribe with:");
         errors.WriteLine($"  curl.exe -F file=@speech.wav {server.Origin}/v1/audio/transcriptions");

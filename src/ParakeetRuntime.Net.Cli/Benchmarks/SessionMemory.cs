@@ -20,7 +20,7 @@ internal static class SessionMemory
         var model = SpeechModel.Default();
 
         Report("before the first session");
-        var finished = new List<SpeechEngine>();
+        var finished = new List<ISpeechEngine>();
         for (var session = 1; session <= sessions; session++)
             finished.Add(await RunSessionAsync(session, samples, onCpu, model, idleSeconds));
         GC.KeepAlive(finished);
@@ -47,11 +47,11 @@ internal static class SessionMemory
                           $"GPU dedicated {dedicated >> 20,5:N0} MB, shared {shared >> 20,5:N0} MB  gen2 GCs {GC.CollectionCount(2)}");
     }
 
-    private static async Task<SpeechEngine> RunSessionAsync(int session, float[] samples, bool onCpu, SpeechModel model, int idleSeconds)
+    private static async Task<ISpeechEngine> RunSessionAsync(int session, float[] samples, bool onCpu, ISpeechModel model, int idleSeconds)
     {
         var engine = onCpu
             ? new SpeechEngine(new ParakeetModel(model.Path, allowGpu: false))
-            : await SpeechEngine.LoadAsync(model);
+            : await model.LoadAsync();
         await engine.TranscribeAsync(samples);
         Report($"session {session} running");
         var dispose = Stopwatch.StartNew();

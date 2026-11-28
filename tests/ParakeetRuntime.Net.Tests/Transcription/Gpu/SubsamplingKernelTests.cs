@@ -1,3 +1,5 @@
+using ParakeetRuntime.Net.Tests.Conditions;
+
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 
 public sealed class SubsamplingKernelTests

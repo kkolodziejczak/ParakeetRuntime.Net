@@ -1,3 +1,4 @@
+using ParakeetRuntime.Net.Tests.Conditions;
 using ParakeetRuntime.Net.Transcription.ModelFile;
 using ParakeetRuntime.Net.Transcription;
 
