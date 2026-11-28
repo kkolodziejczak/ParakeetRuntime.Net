@@ -15,8 +15,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Shaders\*.hlsl" />
-    <ShaderSource Include="Shaders\*.hlsl" />
+    <EmbeddedResource Include="Transcription\Gpu\Shaders\*.hlsl" />
+    <ShaderSource Include="Transcription\Gpu\Shaders\*.hlsl" />
   </ItemGroup>
 
   <!--

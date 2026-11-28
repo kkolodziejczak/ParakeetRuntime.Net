@@ -2,8 +2,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text;
-using ParakeetRuntime.Net;
-using ParakeetRuntime.Net.Cli;
+using ParakeetRuntime.Net.Cli.Benchmarks;
+using ParakeetRuntime.Net.Cli.Commands;
+using ParakeetRuntime.Net.Models;
 
 var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 if (args is ["--version"])

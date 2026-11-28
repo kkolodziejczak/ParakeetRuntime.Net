@@ -2,7 +2,7 @@ This document describes what the decoder, encoder, subsampling and mel HLSL shad
 
 # GPU shaders
 
-The shaders live in `src/ParakeetRuntime.Net/Shaders/`. The build compiles each entry point through the
+The shaders live in `src/ParakeetRuntime.Net/Transcription/Gpu/Shaders/`. The build compiles each entry point through the
 inbox `d3dcompiler_47.dll`, for shader model 5.1 (`cs_5_1`) at optimization level 3, and embeds the
 bytecode (see [gpu-path.md](gpu-path.md#pipelines-and-compilation)). The host refers to entry points by
 their string names, so an entry point must never be renamed. An entry point is a function with a

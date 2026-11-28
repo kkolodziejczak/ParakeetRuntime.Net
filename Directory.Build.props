@@ -16,6 +16,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- CA1502 (enabled in .editorconfig) warns about every method whose cyclomatic complexity is above the number in this file. -->
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)CodeMetricsConfig.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Direct3D 12 and the engine's Win32 calls exist only on Windows; the analyzer warns callers elsewhere. -->
     <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute">
       <_Parameter1>windows</_Parameter1>
