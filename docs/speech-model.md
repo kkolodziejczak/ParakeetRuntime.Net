@@ -18,6 +18,6 @@ Every release file has a matching `.sha256` file next to it. Hash the download i
 Get-FileHash .\ParakeetRuntime.Net-<version>-win-x64.zip -Algorithm SHA256
 ```
 
-`parakeet-runtime.exe`, `ParakeetRuntime.Net.dll`, and the NuGet package are signed by **Open Source Developer Krzysztof Kołodziejczak** (certificate issued by Certum). For the exe or DLL, right-click the file, open **Properties → Digital Signatures**, and confirm that signer name. For the NuGet package, run `dotnet nuget verify ParakeetRuntime.Net.<version>.nupkg`.
+`parakeet-runtime.exe`, `ParakeetRuntime.Net.dll`, `ParakeetRuntime.Net.Testing.dll`, and both NuGet packages are signed by **Open Source Developer Krzysztof Kołodziejczak** (certificate issued by Certum). For the exe or DLL, right-click the file, open **Properties → Digital Signatures**, and confirm that signer name. For a NuGet package, run `dotnet nuget verify ParakeetRuntime.Net.<version>.nupkg` (or `ParakeetRuntime.Net.Testing.<version>.nupkg`).
 
 Windows SmartScreen may still warn while the certificate builds reputation. Download release files only from this repository.
