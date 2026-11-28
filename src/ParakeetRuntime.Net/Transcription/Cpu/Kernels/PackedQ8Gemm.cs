@@ -147,6 +147,7 @@ internal static unsafe class PackedQ8Gemm
         Avx.Store(y, f);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static void StoreFirstOfGroup(Vector256<float> f, float* y, int nc, Epilogue e)
     {
         float* group = stackalloc float[OutputsPerGroup];

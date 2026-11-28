@@ -29,7 +29,19 @@ public sealed class FakeMicrophoneTests
         using var recording = microphone.StartRecording(longest: TimeSpan.FromSeconds(1));
 
         Assert.Equal(TimeSpan.FromSeconds(1), recording.Duration);
+        Assert.False(recording.IsRecording);
         Assert.Equal(16_000, recording.Stop().Length);
+    }
+
+    [Fact]
+    public void A_recording_keeps_its_duration_after_it_is_disposed_like_the_real_one()
+    {
+        var recording = new FakeMicrophone(new float[8_000]).StartRecording();
+
+        recording.Dispose();
+
+        Assert.Equal(TimeSpan.FromSeconds(0.5), recording.Duration);
+        Assert.False(recording.IsRecording);
     }
 
     [Fact]
@@ -84,8 +96,11 @@ public sealed class FakeMicrophoneTests
     public void A_microphone_unplugged_while_recording_fails_on_stop_as_on_Windows()
     {
         using var recording = FakeMicrophone.UnpluggedWhileRecording().StartRecording();
+        var stillRecording = recording.IsRecording;
 
         var failure = Assert.Throws<IOException>(() => recording.Stop());
+
+        Assert.False(stillRecording);
 
         Assert.Equal("The microphone stopped working: The microphone was unplugged or turned off.", failure.Message);
     }

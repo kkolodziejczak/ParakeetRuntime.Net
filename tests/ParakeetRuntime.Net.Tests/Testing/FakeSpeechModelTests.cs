@@ -94,6 +94,18 @@ public sealed class FakeSpeechModelTests
         Assert.Equal(onGpu ? "Fake (GPU)" : "Fake (CPU)", engine.Backend);
     }
 
+    [Theory]
+    [InlineData("rtx", true)]
+    [InlineData("Intel", false)]
+    public async Task A_GPU_name_filter_is_matched_against_the_fake_GPUs_name(string nameContains, bool onGpu)
+    {
+        var model = new FakeSpeechModel { HasGpu = true, GpuName = "NVIDIA GeForce RTX 5070 Ti" };
+
+        using var engine = await model.LoadAsync(new SpeechEngineOptions(GpuNameContains: nameContains));
+
+        Assert.Equal(onGpu, engine.IsUsingGpu);
+    }
+
     [Fact]
     public async Task A_load_failure_is_thrown_and_loads_nothing()
     {

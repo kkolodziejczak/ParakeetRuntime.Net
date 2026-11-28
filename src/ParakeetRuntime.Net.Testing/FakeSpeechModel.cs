@@ -40,8 +40,11 @@ public sealed class FakeSpeechModel(IReadOnlyDictionary<string, string>? transcr
     /// <summary>The text the engines loaded from now on give for audio not in the dictionary; see <see cref="FakeSpeechEngine.Otherwise"/>.</summary>
     public string Otherwise { get; set; } = string.Empty;
 
-    /// <summary>Whether the engines run on a GPU when <see cref="SpeechEngineOptions.UseGpu"/> allows it. False by default.</summary>
+    /// <summary>Whether the engines run on a GPU when <see cref="SpeechEngineOptions.UseGpu"/> allows it and <see cref="SpeechEngineOptions.GpuNameContains"/> matches <see cref="GpuName"/>. False by default.</summary>
     public bool HasGpu { get; init; }
+
+    /// <summary>The fake GPU's name, which <see cref="SpeechEngineOptions.GpuNameContains"/> is matched against, ignoring case.</summary>
+    public string GpuName { get; init; } = "Fake GPU";
 
     /// <summary>When set, installing fails with this exception and the model stays uninstalled.</summary>
     public Exception? InstallFailure { get; set; }
@@ -75,7 +78,8 @@ public sealed class FakeSpeechModel(IReadOnlyDictionary<string, string>? transcr
     }
 
     /// <summary>
-    /// Installs the model from a local file, which must exist, as with the real model.
+    /// Installs the model from a local file, which must exist. Unlike the real model it does not check the file's
+    /// size and SHA-256; set <see cref="InstallFailure"/> to test a file that does not match.
     /// </summary>
     public Task InstallFromFileAsync(string sourcePath, IProgress<double>? progress = null, CancellationToken cancellationToken = default) =>
         CompletedTask.Of(() =>
@@ -100,13 +104,16 @@ public sealed class FakeSpeechModel(IReadOnlyDictionary<string, string>? transcr
     public Task<ISpeechEngine> LoadAsync(SpeechEngineOptions? options = null, CancellationToken cancellationToken = default) =>
         CompletedTask.Of<ISpeechEngine>(() => Load(options ?? new SpeechEngineOptions()), cancellationToken);
 
+    private bool NameMatches(string? nameContains) =>
+        string.IsNullOrWhiteSpace(nameContains) || GpuName.Contains(nameContains.Trim(), StringComparison.OrdinalIgnoreCase);
+
     private FakeSpeechEngine Load(SpeechEngineOptions options)
     {
         if (!IsInstalled)
             throw new FileNotFoundException($"The speech model is not installed ({Path}).", Path);
         if (LoadFailure is { } failure)
             throw failure;
-        var onGpu = HasGpu && options.UseGpu;
+        var onGpu = HasGpu && options.UseGpu && NameMatches(options.GpuNameContains);
         var engine = new FakeSpeechEngine(transcripts) { Otherwise = Otherwise, IsUsingGpu = onGpu, Backend = onGpu ? "Fake (GPU)" : "Fake (CPU)" };
         lock (gate)
             loaded.Add(engine);

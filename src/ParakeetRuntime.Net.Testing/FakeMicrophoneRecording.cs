@@ -4,7 +4,8 @@ namespace ParakeetRuntime.Net.Testing;
 
 /// <summary>
 /// A recording from <see cref="FakeMicrophone"/>. It holds all of its audio from the start, cut to the longest
-/// duration asked for, and records until it is stopped or disposed.
+/// duration asked for. Like a real recording, it records until it is stopped or disposed, and stops on its own when
+/// the audio fills the longest duration or the microphone was unplugged.
 /// </summary>
 public sealed class FakeMicrophoneRecording : IMicrophoneRecording
 {
@@ -13,16 +14,19 @@ public sealed class FakeMicrophoneRecording : IMicrophoneRecording
 
     private readonly Lock gate = new();
     private readonly Exception? failure;
+    private readonly int keptSamples;
     private float[] samples;
-    private bool recording = true;
+    private bool recording;
     private bool disposed;
 
     internal FakeMicrophoneRecording(float[] recorded, TimeSpan longest, Exception? failure)
     {
-        var kept = (int)Math.Min(recorded.Length, (long)(longest.TotalSeconds * SampleRate));
-        samples = recorded[..kept];
+        var longestSamples = (long)(longest.TotalSeconds * SampleRate);
+        keptSamples = (int)Math.Min(recorded.Length, longestSamples);
+        samples = recorded[..keptSamples];
         this.failure = failure;
-        Level = Loudness(samples.AsSpan(Math.Max(0, kept - SamplesPerPacket)));
+        recording = failure is null && keptSamples < longestSamples;
+        Level = Loudness(samples.AsSpan(Math.Max(0, keptSamples - SamplesPerPacket)));
     }
 
     private static float Loudness(ReadOnlySpan<float> packet)
@@ -36,7 +40,7 @@ public sealed class FakeMicrophoneRecording : IMicrophoneRecording
     }
 
     /// <inheritdoc />
-    public TimeSpan Duration => TimeSpan.FromTicks(samples.Length * TimeSpan.TicksPerSecond / SampleRate);
+    public TimeSpan Duration => TimeSpan.FromTicks(keptSamples * TimeSpan.TicksPerSecond / SampleRate);
 
     /// <summary>The loudness (RMS) of the last 20 ms of the audio.</summary>
     public float Level { get; }
@@ -70,10 +74,10 @@ public sealed class FakeMicrophoneRecording : IMicrophoneRecording
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             recording = false;
+            if (failure is not null)
+                throw new IOException($"The microphone stopped working: {failure.Message}", failure);
+            return [.. samples];
         }
-        if (failure is not null)
-            throw new IOException($"The microphone stopped working: {failure.Message}", failure);
-        return [.. samples];
     }
 
     /// <summary>Stops recording and drops the audio.</summary>

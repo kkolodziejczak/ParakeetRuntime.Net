@@ -102,6 +102,41 @@ public sealed class FakeSpeechEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Transcriptions_finish_one_at_a_time_in_the_order_they_were_asked_for()
+    {
+        using var engine = new FakeSpeechEngine();
+        engine.HoldTranscriptions();
+        var first = engine.TranscribeAsync(new float[10]);
+        var second = engine.TranscribeAsync(new float[10]);
+        await engine.WaitForRequestsAsync(2).WaitAsync(TimeSpan.FromSeconds(10));
+
+        engine.ReleaseTranscriptions();
+        await second.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(first.IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public async Task Empty_audio_is_empty_text_whatever_the_script_says()
+    {
+        using var engine = new FakeSpeechEngine { Otherwise = "unknown" };
+
+        Assert.Equal("", await engine.TranscribeAsync([]));
+    }
+
+    [Fact]
+    public async Task Waiting_for_requests_on_a_disposed_engine_fails_instead_of_hanging()
+    {
+        var engine = new FakeSpeechEngine();
+        var waiting = engine.WaitForRequestsAsync(1);
+
+        engine.Dispose();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => engine.WaitForRequestsAsync(1));
+    }
+
+    [Fact]
     public async Task A_failure_is_thrown_after_the_request_is_recorded()
     {
         using var engine = new FakeSpeechEngine { TranscribeFailure = new InvalidOperationException("The GPU was reset.") };
