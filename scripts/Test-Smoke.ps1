@@ -19,7 +19,7 @@
 param(
     [string] $Baseline = 'origin/master',
     [double] $Tolerance = 0.05,
-    [int] $Rounds = 3,
+    [int] $Rounds = 5,
     [int] $Passes = 3,
     [string] $Affinity,
     [ValidateSet('cpu', 'gpu')] [string[]] $Devices = @('cpu', 'gpu')

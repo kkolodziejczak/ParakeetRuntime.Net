@@ -8,7 +8,7 @@ A few minutes' check that a change still transcribes the same text at the same s
 engine change; the matrix below is for published numbers.
 
 ```powershell
-.\scripts\Test-Smoke.ps1 [-Baseline origin/master] [-Tolerance 0.05] [-Rounds 3] [-Passes 3] [-Affinity 5500] [-Devices cpu,gpu]
+.\scripts\Test-Smoke.ps1 [-Baseline origin/master] [-Tolerance 0.05] [-Rounds 5] [-Passes 3] [-Affinity 5500] [-Devices cpu,gpu]
 ```
 
 It builds `parakeet-runtime.exe` from the working tree and from `-Baseline` (once per commit, kept in
@@ -16,7 +16,7 @@ It builds `parakeet-runtime.exe` from the working tree and from `-Baseline` (onc
 clips in `scripts/acceptance/audio` and on one file that joins them with 0.5 s of silence (about 60 s, so it
 is cut into pieces). It fails when any round's transcript differs from the baseline's first round, or when
 the working tree's best pass is more than `-Tolerance` slower than the baseline's. The builds take turns
-`-Rounds` times on each device, so thermal drift hits both; on a laptop that heats up, use `-Rounds 5`. When
+`-Rounds` times on each device, so thermal drift hits both; fewer than 5 rounds failed on a laptop that heats up. When
 the baseline finds no usable GPU, the GPU check is skipped; any other GPU failure, or a run that compared
 nothing, fails the check. Logs and transcripts stay in `%TEMP%\parakeet-smoke`.
 
