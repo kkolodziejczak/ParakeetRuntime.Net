@@ -3,6 +3,7 @@ using ParakeetRuntime.Net.Transcription.Cpu.Kernels;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 
+[Collection(nameof(OneGpuTestAtATime))]
 public sealed class EncoderKernelTests
 {
     [GpuFact]

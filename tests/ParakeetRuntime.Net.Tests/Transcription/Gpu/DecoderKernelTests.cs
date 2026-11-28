@@ -5,6 +5,7 @@ using ParakeetRuntime.Net.Transcription.ModelFile;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 
+[Collection(nameof(OneGpuTestAtATime))]
 public sealed unsafe class DecoderKernelTests
 {
     [GpuFact]

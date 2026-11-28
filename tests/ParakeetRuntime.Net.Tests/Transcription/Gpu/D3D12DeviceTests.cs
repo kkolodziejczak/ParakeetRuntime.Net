@@ -4,6 +4,7 @@ using static ParakeetRuntime.Net.Transcription.Gpu.Direct3D.D3D12Native;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 
+[Collection(nameof(OneGpuTestAtATime))]
 public sealed class D3D12DeviceTests
 {
     [Fact]
