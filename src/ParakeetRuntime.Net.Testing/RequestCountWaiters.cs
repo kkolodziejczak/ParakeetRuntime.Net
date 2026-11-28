@@ -19,4 +19,11 @@ internal sealed class RequestCountWaiters
             waiter.Reached.TrySetResult();
         waiting.RemoveAll(waiter => waiter.Count <= current);
     }
+
+    public void Fail(Exception failure)
+    {
+        foreach (var waiter in waiting)
+            waiter.Reached.TrySetException(failure);
+        waiting.Clear();
+    }
 }

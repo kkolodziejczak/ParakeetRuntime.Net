@@ -6,6 +6,7 @@ namespace ParakeetRuntime.Net.Testing;
 /// <summary>
 /// An <see cref="ISpeechEngine"/> that answers with scripted text instead of running the model. WAV files and
 /// streams are still read by the real engine's reader, so a file the real engine refuses fails here the same way.
+/// Like the real engine, it answers one transcription at a time and returns empty text for empty audio.
 /// </summary>
 /// <example>
 /// <code>
@@ -19,6 +20,7 @@ public sealed class FakeSpeechEngine : ISpeechEngine
     private readonly Lock gate = new();
     private readonly List<TranscriptionRequest> requests = [];
     private readonly RequestCountWaiters waiters = new();
+    private readonly SemaphoreSlim oneAtATime = new(1, 1);
     private TaskCompletionSource released = ReleasedGate();
     private bool disposed;
 
@@ -86,14 +88,17 @@ public sealed class FakeSpeechEngine : ISpeechEngine
     }
 
     /// <summary>
-    /// Waits until at least <paramref name="count"/> transcriptions have been asked for.
+    /// Waits until at least <paramref name="count"/> transcriptions have been asked for. Fails with
+    /// <see cref="ObjectDisposedException"/> once the engine is disposed, because no more can be asked for.
     /// </summary>
     /// <param name="count">How many requests to wait for.</param>
     /// <param name="cancellationToken">Stops the wait.</param>
     public Task WaitForRequestsAsync(int count = 1, CancellationToken cancellationToken = default)
     {
         lock (gate)
-            return waiters.WhenReached(count, requests.Count).WaitAsync(cancellationToken);
+            return disposed
+                ? Task.FromException(new ObjectDisposedException(GetType().FullName))
+                : waiters.WhenReached(count, requests.Count).WaitAsync(cancellationToken);
     }
 
     /// <inheritdoc />
@@ -118,21 +123,42 @@ public sealed class FakeSpeechEngine : ISpeechEngine
     {
         cancellationToken.ThrowIfCancellationRequested();
         var request = read();
-        await Record(request).WaitAsync(cancellationToken).ConfigureAwait(false);
-        if (TranscribeFailure is { } failure)
-            throw failure;
-        return transcripts.For(request.WavPath) ?? Otherwise;
+        Record(request);
+        await oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await WhenReleased().WaitAsync(cancellationToken).ConfigureAwait(false);
+            return Reply(request);
+        }
+        finally
+        {
+            oneAtATime.Release();
+        }
     }
 
-    private Task Record(TranscriptionRequest request)
+    private void Record(TranscriptionRequest request)
     {
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             requests.Add(request);
             waiters.Reached(requests.Count);
-            return released.Task;
         }
+    }
+
+    private Task WhenReleased()
+    {
+        lock (gate)
+            return released.Task;
+    }
+
+    private string Reply(TranscriptionRequest request)
+    {
+        if (TranscribeFailure is { } failure)
+            throw failure;
+        if (request.Samples16KhzMono.Length == 0)
+            return string.Empty;
+        return transcripts.For(request.WavPath) ?? Otherwise;
     }
 
     /// <summary>
@@ -145,6 +171,7 @@ public sealed class FakeSpeechEngine : ISpeechEngine
         {
             disposed = true;
             released.TrySetResult();
+            waiters.Fail(new ObjectDisposedException(GetType().FullName));
         }
     }
 }

@@ -12,7 +12,7 @@ internal readonly record struct FoldedBatchNorm(float[] Scale, float[] Shift)
         var mean = g.Floats(prefix + "running_mean");
         var variance = g.Floats(prefix + "running_var");
         if (!AllHaveLength(width, weight, bias, mean, variance))
-            throw new InvalidDataException($"Invalid {prefix} shape.");
+            throw new InvalidDataException($"Invalid {prefix.TrimEnd('.')} shape.");
         return Fold(weight, bias, mean, variance);
     }
 
