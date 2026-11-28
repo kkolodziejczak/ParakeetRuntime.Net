@@ -1,4 +1,4 @@
-using ParakeetRuntime.Net.Transcription.Gpu;
+using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 using ParakeetRuntime.Net.Transcription.ModelFile;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;

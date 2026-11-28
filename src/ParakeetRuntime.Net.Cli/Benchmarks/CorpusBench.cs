@@ -8,8 +8,8 @@ using System.Text;
 using NAudio.Wave;
 using ParakeetRuntime.Net.AudioConversion;
 using ParakeetRuntime.Net.Models;
-using ParakeetRuntime.Net.Transcription.Cpu;
-using ParakeetRuntime.Net.Transcription.Gpu;
+using ParakeetRuntime.Net.Transcription.Cpu.Kernels;
+using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 using ParakeetRuntime.Net.Transcription;
 
 namespace ParakeetRuntime.Net.Cli.Benchmarks;

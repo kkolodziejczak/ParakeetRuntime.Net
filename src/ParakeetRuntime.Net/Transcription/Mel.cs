@@ -1,6 +1,6 @@
 // Part of ParakeetRuntime.Net; a C# port of NeMo-Speech.cpp (Apache-2.0), see THIRD-PARTY-NOTICES.md.
 using System.Runtime.CompilerServices;
-using ParakeetRuntime.Net.Transcription.Cpu;
+using ParakeetRuntime.Net.Transcription.Cpu.Kernels;
 using ParakeetRuntime.Net.Transcription.ModelFile;
 
 namespace ParakeetRuntime.Net.Transcription;
