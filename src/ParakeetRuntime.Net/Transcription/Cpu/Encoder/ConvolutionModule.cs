@@ -8,7 +8,6 @@ namespace ParakeetRuntime.Net.Transcription.Cpu.Encoder;
 
 internal sealed unsafe class ConvolutionModule
 {
-    const float BatchNormEpsilon = 1e-5f;
     readonly int d, kernel;
     readonly LayerNormWeights norm;
     readonly Q8Weights pointwise1, pointwise2;
@@ -22,16 +21,7 @@ internal sealed unsafe class ConvolutionModule
         pointwise1 = g.PackedQ8(conv + "pointwise_conv1.weight", path);
         pointwise2 = g.PackedQ8(conv + "pointwise_conv2.weight", path);
         depthwiseByTap = g.TransposedFloats(conv + "depthwise_conv.weight", d);
-        (batchNormScale, batchNormShift) = FoldedBatchNorm(
-            g.Floats(conv + "batch_norm.weight"), g.Floats(conv + "batch_norm.bias"),
-            g.Floats(conv + "batch_norm.running_mean"), g.Floats(conv + "batch_norm.running_var"));
-    }
-
-    (float[] Scale, float[] Shift) FoldedBatchNorm(float[] w, float[] b, float[] mean, float[] var)
-    {
-        var scale = new float[d]; var shift = new float[d];
-        for (int c = 0; c < d; c++) { scale[c] = w[c] / MathF.Sqrt(var[c] + BatchNormEpsilon); shift[c] = b[c] - mean[c] * scale[c]; }
-        return (scale, shift);
+        (batchNormScale, batchNormShift) = FoldedBatchNorm.Read(g, conv + "batch_norm.", d);
     }
 
     public void Add(float[] x, int T)

@@ -64,7 +64,6 @@ public sealed class FakeMicrophoneRecording : IMicrophoneRecording
     /// <summary>
     /// Stops recording and returns a copy of the audio. Fails as the real recording does when the microphone was unplugged.
     /// </summary>
-    /// <inheritdoc />
     public float[] Stop()
     {
         lock (gate)

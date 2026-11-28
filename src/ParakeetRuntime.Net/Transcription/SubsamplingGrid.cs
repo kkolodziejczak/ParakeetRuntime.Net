@@ -1,4 +1,4 @@
-namespace ParakeetRuntime.Net.Transcription.Gpu.Encoder;
+namespace ParakeetRuntime.Net.Transcription;
 
 internal readonly record struct SubsamplingGrid(int H0, int W0, int H1, int W1, int H2, int W2, int H3, int W3)
 {
