@@ -8,11 +8,11 @@
 Offline speech-to-text for .NET on Windows. ParakeetRuntime.Net runs NVIDIA's Parakeet TDT 0.6B v3 inside your process, on the CPU or GPU, across 25 European languages. Your audio never leaves the machine.
 
 ```csharp
-using ParakeetRuntime.Net;
+using ParakeetRuntime.Net.Models;
 
 var model = SpeechModel.Default();
-await model.EnsureInstalledAsync();                       // downloads and checks the model once (714 MB)
-using var engine = await SpeechEngine.LoadAsync(model);   // uses the GPU if one is usable, else the CPU
+await model.EnsureInstalledAsync();                 // downloads and checks the model once (714 MB)
+using var engine = await model.LoadAsync();         // uses the GPU if one is usable, else the CPU
 string text = await engine.TranscribeWavAsync("hello.wav");
 ```
 
@@ -47,6 +47,8 @@ In a .NET project targeting `net10.0-windows`, install the package and run the s
 dotnet add package ParakeetRuntime.Net
 ```
 
+To test your app without downloading the model or needing a GPU or microphone, use `ISpeechModel`, `ISpeechEngine`, and `IMicrophone` in your code and add [ParakeetRuntime.Net.Testing](https://www.nuget.org/packages/ParakeetRuntime.Net.Testing) to your test project.
+
 To use the standalone app instead, download `ParakeetRuntime.Net-<version>-win-x64.zip` from [Releases](https://github.com/kkolodziejczak/ParakeetRuntime.Net/releases/latest), unzip it, and run it from PowerShell:
 
 ```powershell
@@ -62,7 +64,7 @@ You need 64-bit Windows 10 or 11. The GPU path requires Direct3D 12 and 900 MiB 
 
 ## Documentation
 
-- [Using the library](https://github.com/kkolodziejczak/ParakeetRuntime.Net/blob/master/docs/library.md) explains loading, CPU and GPU options, microphone recording, WAV formats, and long audio.
+- [Using the library](https://github.com/kkolodziejczak/ParakeetRuntime.Net/blob/master/docs/library.md) explains loading, CPU and GPU options, microphone recording, WAV formats, long audio, and testing.
 - [Using the app](https://github.com/kkolodziejczak/ParakeetRuntime.Net/blob/master/docs/app.md) walks through the browser UI, CLI commands, the HTTP API, and its error codes.
 - [The speech model](https://github.com/kkolodziejczak/ParakeetRuntime.Net/blob/master/docs/speech-model.md) details model downloads, offline installs, and verifying release checksums and signatures.
 - [How it works](https://github.com/kkolodziejczak/ParakeetRuntime.Net/blob/master/docs/how-it-works.md) outlines the pipeline and links to the internal engine docs.
