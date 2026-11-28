@@ -86,7 +86,7 @@ public sealed class FakeMicrophone : IMicrophone
     {
         if (device is null && devices.Count == 0)
             throw new IOException("Windows has no microphone to record from.");
-        if (device is not null && !devices.Contains(device))
+        if (device is not null && !devices.Any(listed => listed.Id == device.Id))
             throw new IOException("That microphone is no longer connected.");
     }
 }

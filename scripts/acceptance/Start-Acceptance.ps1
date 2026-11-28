@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Walks the owner through the manual acceptance checks of a release build before it is tagged.
 

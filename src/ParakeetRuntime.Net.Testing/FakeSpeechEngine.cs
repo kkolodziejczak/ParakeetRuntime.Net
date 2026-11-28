@@ -71,12 +71,13 @@ public sealed class FakeSpeechEngine : ISpeechEngine
 
     /// <summary>
     /// Makes later transcriptions wait, after they are recorded in <see cref="Requests"/>, until
-    /// <see cref="ReleaseTranscriptions"/>; for testing what an app does while it waits for text.
+    /// <see cref="ReleaseTranscriptions"/>; for testing what an app does while it waits for text. Does nothing once
+    /// the engine is disposed.
     /// </summary>
     public void HoldTranscriptions()
     {
         lock (gate)
-            if (released.Task.IsCompleted)
+            if (!disposed && released.Task.IsCompleted)
                 released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -103,32 +104,33 @@ public sealed class FakeSpeechEngine : ISpeechEngine
 
     /// <inheritdoc />
     public Task<string> TranscribeAsync(float[] samples16KhzMono, CancellationToken cancellationToken = default) =>
-        AnswerAsync(() => new TranscriptionRequest(null, samples16KhzMono), cancellationToken);
+        AnswerAsync(new TranscriptionRequest(null, samples16KhzMono), cancellationToken);
 
     /// <inheritdoc />
-    public Task<string> TranscribeWavAsync(string path, CancellationToken cancellationToken = default) =>
-        AnswerAsync(() => new TranscriptionRequest(path, ReadWav(path)), cancellationToken);
-
-    private static float[] ReadWav(string path)
+    public async Task<string> TranscribeWavAsync(string path, CancellationToken cancellationToken = default)
     {
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return WavAudio.Read16KhzMono(file, WavAudio.LongestAudio);
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+        return await TranscribeStreamAsync(file, path, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public Task<string> TranscribeWavAsync(Stream wav, CancellationToken cancellationToken = default) =>
-        AnswerAsync(() => new TranscriptionRequest((wav as FileStream)?.Name, WavAudio.Read16KhzMono(wav, WavAudio.LongestAudio)), cancellationToken);
+        TranscribeStreamAsync(wav, (wav as FileStream)?.Name, cancellationToken);
 
-    private async Task<string> AnswerAsync(Func<TranscriptionRequest> read, CancellationToken cancellationToken)
+    private async Task<string> TranscribeStreamAsync(Stream wav, string? wavPath, CancellationToken cancellationToken)
+    {
+        var samples = await Task.Run(() => WavAudio.Read16KhzMono(wav, WavAudio.LongestAudio), cancellationToken).ConfigureAwait(false);
+        return await AnswerAsync(new TranscriptionRequest(wavPath, samples), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<string> AnswerAsync(TranscriptionRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var request = read();
         Record(request);
         await oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            ObjectDisposedException.ThrowIf(IsDisposed, this);
-            await WhenReleased().WaitAsync(cancellationToken).ConfigureAwait(false);
+            await ReleasedUnlessDisposed().WaitAsync(cancellationToken).ConfigureAwait(false);
             return Reply(request);
         }
         finally
@@ -147,10 +149,13 @@ public sealed class FakeSpeechEngine : ISpeechEngine
         }
     }
 
-    private Task WhenReleased()
+    private Task ReleasedUnlessDisposed()
     {
         lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
             return released.Task;
+        }
     }
 
     private string Reply(TranscriptionRequest request)

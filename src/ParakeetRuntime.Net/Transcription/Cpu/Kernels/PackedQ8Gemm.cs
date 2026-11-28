@@ -151,7 +151,8 @@ internal static unsafe class PackedQ8Gemm
     static void StoreFirstOfGroup(Vector256<float> f, float* y, int nc, Epilogue e)
     {
         float* group = stackalloc float[OutputsPerGroup];
-        for (int j = 0; j < nc; j++) group[j] = y[j];
+        if (e.Add)
+            for (int j = 0; j < nc; j++) group[j] = y[j];
         StoreWholeGroup(f, group, e);
         for (int j = 0; j < nc; j++) y[j] = group[j];
     }
