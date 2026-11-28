@@ -127,6 +127,7 @@ public sealed class FakeSpeechEngine : ISpeechEngine
         await oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             await WhenReleased().WaitAsync(cancellationToken).ConfigureAwait(false);
             return Reply(request);
         }
@@ -162,8 +163,8 @@ public sealed class FakeSpeechEngine : ISpeechEngine
     }
 
     /// <summary>
-    /// Marks the engine disposed and releases held transcriptions; later transcriptions throw
-    /// <see cref="ObjectDisposedException"/>, as the real engine's do.
+    /// Releases held transcriptions and, as the real engine does, waits for the running one to finish. Calls that
+    /// were still waiting their turn, and every later call, throw <see cref="ObjectDisposedException"/>.
     /// </summary>
     public void Dispose()
     {
@@ -173,5 +174,7 @@ public sealed class FakeSpeechEngine : ISpeechEngine
             released.TrySetResult();
             waiters.Fail(new ObjectDisposedException(GetType().FullName));
         }
+        oneAtATime.Wait();
+        oneAtATime.Release();
     }
 }

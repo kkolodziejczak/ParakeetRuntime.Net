@@ -72,6 +72,7 @@ public sealed class FakeMicrophoneTests
 
         Assert.Empty(microphone.Devices());
         Assert.Equal("Windows has no microphone to record from.", Assert.Throws<IOException>(() => microphone.StartRecording()).Message);
+        Assert.Equal("That microphone is no longer connected.", Assert.Throws<IOException>(() => microphone.StartRecording(FakeMicrophone.Device)).Message);
     }
 
     [Fact]

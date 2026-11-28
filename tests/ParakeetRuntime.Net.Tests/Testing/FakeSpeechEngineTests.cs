@@ -117,6 +117,21 @@ public sealed class FakeSpeechEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Disposing_lets_the_running_transcription_finish_and_refuses_the_ones_still_waiting()
+    {
+        var engine = new FakeSpeechEngine { Otherwise = "done" };
+        engine.HoldTranscriptions();
+        var running = engine.TranscribeAsync(new float[10]);
+        var waiting = engine.TranscribeAsync(new float[10]);
+        await engine.WaitForRequestsAsync(2).WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Task.Run(engine.Dispose).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal("done", await running);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => waiting);
+    }
+
+    [Fact]
     public async Task Empty_audio_is_empty_text_whatever_the_script_says()
     {
         using var engine = new FakeSpeechEngine { Otherwise = "unknown" };
