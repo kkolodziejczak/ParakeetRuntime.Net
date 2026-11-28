@@ -5,9 +5,10 @@ namespace ParakeetRuntime.Net.AudioConversion;
 internal sealed class ResamplerTo16Khz
 {
     private const int HalfTapsAtFullBand = 32;
-    private const double KaiserBeta = 8.6;
     private const double PassbandOfOutputNyquist = 0.94;
     private const int MostFilterPhases = 1024;
+    private const int SmallestOutputCapacity = 1024;
+    private const int InitialHistoryFrames = 8192;
 
     private readonly int up;
     private readonly int down;
@@ -28,7 +29,7 @@ internal sealed class ResamplerTo16Khz
         up = Wav.SampleRate / divisor;
         down = fromRate / divisor;
         var expectedOutput = expectedInputFrames is { } frames ? frames * up / down : 0;
-        output = new float[Math.Max(1024, expectedOutput)];
+        output = new float[Math.Max(SmallestOutputCapacity, expectedOutput)];
         if (fromRate == Wav.SampleRate)
         {
             history = [];
@@ -38,8 +39,8 @@ internal sealed class ResamplerTo16Khz
         halfTaps = (int)Math.Ceiling(HalfTapsAtFullBand / cutoff);
         taps = 2 * halfTaps;
         phases = Math.Min(up, MostFilterPhases);
-        filters = PhaseFilters(phases, taps, halfTaps, cutoff);
-        history = new float[taps + 8192];
+        filters = PolyphaseKaiserFilter.Design(phases, taps, halfTaps, cutoff);
+        history = new float[taps + InitialHistoryFrames];
     }
 
     public void Push(ReadOnlySpan<float> mono)
@@ -131,34 +132,5 @@ internal sealed class ResamplerTo16Khz
         if (outputCount == output.Length)
             Array.Resize(ref output, output.Length * 2);
         output[outputCount++] = sample;
-    }
-
-    private static float[] PhaseFilters(int phases, int taps, int halfTaps, double cutoff)
-    {
-        var filters = new float[phases * taps];
-        var i0Beta = BesselI0(KaiserBeta);
-        for (var phase = 0; phase < phases; phase++)
-            for (var k = 0; k < taps; k++)
-            {
-                var x = k - halfTaps + 1 - (double)phase / phases;
-                var ratio = x / halfTaps;
-                if (Math.Abs(ratio) >= 1)
-                    continue;
-                var window = BesselI0(KaiserBeta * Math.Sqrt(1 - ratio * ratio)) / i0Beta;
-                var arg = Math.PI * x * cutoff;
-                filters[phase * taps + k] = (float)(cutoff * (arg == 0 ? 1 : Math.Sin(arg) / arg) * window);
-            }
-        return filters;
-    }
-
-    private static double BesselI0(double x)
-    {
-        double sum = 1, term = 1, half = x / 2;
-        for (var k = 1; k < 30; k++)
-        {
-            term *= half / k;
-            sum += term * term;
-        }
-        return sum;
     }
 }

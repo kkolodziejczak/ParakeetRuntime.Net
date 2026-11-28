@@ -4,15 +4,6 @@ using System.Security.Cryptography;
 namespace ParakeetRuntime.Net.Models;
 
 /// <summary>
-/// Where a model file comes from and what it must be, byte for byte.
-/// </summary>
-/// <param name="Source">The URL to download the file from.</param>
-/// <param name="FileName">The file's name in the model folder.</param>
-/// <param name="Bytes">The file's exact size in bytes.</param>
-/// <param name="Sha256">The file's SHA-256 hash, as hexadecimal text in either case.</param>
-public sealed record SpeechModelFile(Uri Source, string FileName, long Bytes, string Sha256);
-
-/// <summary>
 /// A local copy of a speech model, pinned to one exact file. A file counts as installed only after
 /// its size and SHA-256 have been checked against the pin; later starts compare its size and write
 /// time with a small <c>.verified</c> record instead of hashing it again. A file put in the folder by
@@ -158,7 +149,7 @@ public sealed class SpeechModel(string folder, SpeechModelFile pinned, IFileSyst
         if (!matches)
         {
             fs.File.Delete(Path);
-            throw new InvalidDataException("The model file does not match NVIDIA's pinned size and SHA-256; it may be damaged or a different file.");
+            throw DoesNotMatchThePin();
         }
         RecordVerified();
     }
@@ -177,7 +168,7 @@ public sealed class SpeechModel(string folder, SpeechModelFile pinned, IFileSyst
                 part.Flush(flushToDisk: true);
             }
             if (!matches)
-                throw new InvalidDataException("The model file does not match NVIDIA's pinned size and SHA-256; it may be damaged or a different file.");
+                throw DoesNotMatchThePin();
             fs.File.Move(partPathUniqueToThisInstall, Path, overwrite: true);
             RecordVerified();
         }
@@ -186,6 +177,9 @@ public sealed class SpeechModel(string folder, SpeechModelFile pinned, IFileSyst
             DeleteQuietly(partPathUniqueToThisInstall);
         }
     }
+
+    private static InvalidDataException DoesNotMatchThePin() =>
+        new("The model file does not match NVIDIA's pinned size and SHA-256; it may be damaged or a different file.");
 
     private async Task<bool> MatchesPinAsync(Stream source, Stream? copyTo, IProgress<double>? progress, CancellationToken cancellationToken)
     {
