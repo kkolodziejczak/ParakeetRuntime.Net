@@ -1,7 +1,8 @@
 name: Release
 
-# A version tag tests and builds parakeet-runtime.exe and the ParakeetRuntime.Net package, signs the
-# exe, the DLL inside the package and the package after the owner's approval
+# A version tag tests and builds parakeet-runtime.exe and the ParakeetRuntime.Net and
+# ParakeetRuntime.Net.Testing packages, signs the exe, the DLL inside each package and the packages
+# after the owner's approval
 # (gh release-signing approve -Tag vX.Y.Z), then verifies, zips, hashes and drafts the release.
 # A manual run from a branch builds unsigned test files and never signs or releases.
 on:
@@ -77,8 +78,8 @@ jobs:
       id-token: write
     with:
       artifact: unsigned-release
-      # The exe in its folder and the library inside the package; then the package itself.
-      files: parakeet-runtime.exe;ParakeetRuntime.Net.dll
+      # The exe in its folder and the DLL inside each package; then the packages themselves.
+      files: parakeet-runtime.exe;ParakeetRuntime.Net.dll;ParakeetRuntime.Net.Testing.dll
       packages: "*.nupkg"
       signed-artifact: signed-release
       retention-days: 7
@@ -121,7 +122,7 @@ jobs:
           $release = "artifacts/release/$env:VERSION"
           $zip = "$release/ParakeetRuntime.Net-$env:VERSION-win-x64.zip"
           Compress-Archive -LiteralPath "$release/ParakeetRuntime.Net-$env:VERSION-win-x64" -DestinationPath $zip -CompressionLevel Optimal
-          foreach ($asset in $zip, "$release/ParakeetRuntime.Net.$env:VERSION.nupkg") {
+          foreach ($asset in $zip, "$release/ParakeetRuntime.Net.$env:VERSION.nupkg", "$release/ParakeetRuntime.Net.Testing.$env:VERSION.nupkg") {
             $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $(Split-Path -Leaf $asset)" | Set-Content -LiteralPath "$asset.sha256" -NoNewline
             Write-Host "$(Split-Path -Leaf $asset): $((Get-Item -LiteralPath $asset).Length) bytes"
@@ -145,8 +146,8 @@ jobs:
         run: |
           $release = "artifacts/release/$env:VERSION"
           $zip = "$release/ParakeetRuntime.Net-$env:VERSION-win-x64.zip"
-          $package = "$release/ParakeetRuntime.Net.$env:VERSION.nupkg"
-          $assets = @($zip, "$zip.sha256", $package, "$package.sha256")
+          $packages = @("$release/ParakeetRuntime.Net.$env:VERSION.nupkg", "$release/ParakeetRuntime.Net.Testing.$env:VERSION.nupkg")
+          $assets = @($zip, "$zip.sha256") + @($packages | ForEach-Object { $_, "$_.sha256" })
           $notes = ".github/release-notes/$env:GITHUB_REF_NAME.md"
           # A rerun replaces the files of the draft it made before; a published release is never touched.
           $existing = gh release view $env:GITHUB_REF_NAME --json isDraft 2>$null
