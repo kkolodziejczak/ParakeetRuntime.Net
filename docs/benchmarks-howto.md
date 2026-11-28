@@ -14,10 +14,11 @@ engine change; the matrix below is for published numbers.
 It builds `parakeet-runtime.exe` from the working tree and from `-Baseline` (once per commit, kept in
 `%TEMP%\parakeet-smoke`), then runs both through the corpus benchmark with `--cut` on the eight acceptance
 clips in `scripts/acceptance/audio` and on one file that joins them with 0.5 s of silence (about 60 s, so it
-is cut into pieces). It fails when any transcript differs from the baseline's, or when the working tree's
-best pass is more than `-Tolerance` slower than the baseline's. The builds take turns `-Rounds` times on each
-device, so thermal drift hits both. Without a usable GPU, the GPU check is skipped. Logs and transcripts stay
-in `%TEMP%\parakeet-smoke`.
+is cut into pieces). It fails when any round's transcript differs from the baseline's first round, or when
+the working tree's best pass is more than `-Tolerance` slower than the baseline's. The builds take turns
+`-Rounds` times on each device, so thermal drift hits both; on a laptop that heats up, use `-Rounds 5`. When
+the baseline finds no usable GPU, the GPU check is skipped; any other GPU failure, or a run that compared
+nothing, fails the check. Logs and transcripts stay in `%TEMP%\parakeet-smoke`.
 
 The other three need a Release build of `parakeet-runtime.exe` (`src/ParakeetRuntime.Net.Cli`). Without
 `--model`, they use the model installed in `%LOCALAPPDATA%\ParakeetRuntime\models`.
