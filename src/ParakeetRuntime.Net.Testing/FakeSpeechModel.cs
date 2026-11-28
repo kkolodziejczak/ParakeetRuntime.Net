@@ -67,14 +67,14 @@ public sealed class FakeSpeechModel(IReadOnlyDictionary<string, string>? transcr
     /// when it already is, as the real model does.
     /// </summary>
     public Task EnsureInstalledAsync(IProgress<double>? progress = null, CancellationToken cancellationToken = default) =>
-        CompletedTask.Of(() => InstallUnlessInstalled(progress), cancellationToken);
+        CompletedTask.Of(() => InstallUnlessInstalled(progress, cancellationToken));
 
-    private void InstallUnlessInstalled(IProgress<double>? progress)
+    private void InstallUnlessInstalled(IProgress<double>? progress, CancellationToken cancellationToken)
     {
         if (IsInstalled)
             progress?.Report(1.0);
         else
-            Install(progress);
+            Install(progress, cancellationToken);
     }
 
     /// <summary>
@@ -86,15 +86,18 @@ public sealed class FakeSpeechModel(IReadOnlyDictionary<string, string>? transcr
         {
             if (!File.Exists(sourcePath))
                 throw new FileNotFoundException($"Could not find file '{System.IO.Path.GetFullPath(sourcePath)}'.", sourcePath);
-            Install(progress);
-        }, cancellationToken);
+            Install(progress, cancellationToken);
+        });
 
-    private void Install(IProgress<double>? progress)
+    private void Install(IProgress<double>? progress, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (InstallFailure is { } failure)
             throw failure;
         progress?.Report(0.5);
+        cancellationToken.ThrowIfCancellationRequested();
         progress?.Report(1.0);
+        cancellationToken.ThrowIfCancellationRequested();
         IsInstalled = true;
     }
 
@@ -102,15 +105,16 @@ public sealed class FakeSpeechModel(IReadOnlyDictionary<string, string>? transcr
     /// Loads a <see cref="FakeSpeechEngine"/>; fails with <see cref="FileNotFoundException"/> when the model is not installed, as the real model does.
     /// </summary>
     public Task<ISpeechEngine> LoadAsync(SpeechEngineOptions? options = null, CancellationToken cancellationToken = default) =>
-        CompletedTask.Of<ISpeechEngine>(() => Load(options ?? new SpeechEngineOptions()), cancellationToken);
+        CompletedTask.Of<ISpeechEngine>(() => Load(options ?? new SpeechEngineOptions(), cancellationToken));
 
     private bool NameMatches(string? nameContains) =>
         string.IsNullOrWhiteSpace(nameContains) || GpuName.Contains(nameContains, StringComparison.OrdinalIgnoreCase);
 
-    private FakeSpeechEngine Load(SpeechEngineOptions options)
+    private FakeSpeechEngine Load(SpeechEngineOptions options, CancellationToken cancellationToken)
     {
         if (!IsInstalled)
             throw new FileNotFoundException($"The speech model is not installed ({Path}).", Path);
+        cancellationToken.ThrowIfCancellationRequested();
         if (LoadFailure is { } failure)
             throw failure;
         var onGpu = HasGpu && options.UseGpu && NameMatches(options.GpuNameContains);

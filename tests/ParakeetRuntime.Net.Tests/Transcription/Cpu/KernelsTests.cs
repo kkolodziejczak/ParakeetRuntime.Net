@@ -355,4 +355,3 @@ public sealed class KernelsTests
         }
     }
 }
-

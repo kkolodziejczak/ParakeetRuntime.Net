@@ -9,7 +9,7 @@ internal sealed record GpuConformerLayerWeights(
     public static GpuConformerLayerWeights Upload(GpuWeightUpload upload, Gguf g, int index, int width)
     {
         string p = $"encoder.layers.{index}.";
-        var batchNorm = FoldedBatchNorm.Read(g, p + "conv.batch_norm.", width);
+        var batchNorm = FoldedBatchNorm.ReadExactly(g, p + "conv.batch_norm.", width);
         var feedForward1Norm = GpuNormWeights.Upload(upload, g, p + "norm_feed_forward1");
         var attentionNorm = GpuNormWeights.Upload(upload, g, p + "norm_self_att");
         var convolutionNorm = GpuNormWeights.Upload(upload, g, p + "norm_conv");

@@ -50,6 +50,40 @@ public sealed class FakeSpeechModelTests
     }
 
     [Fact]
+    public async Task An_installed_model_succeeds_even_with_a_cancelled_token_like_the_real_one()
+    {
+        var model = new FakeSpeechModel();
+        var progress = new CollectedProgress();
+
+        await model.EnsureInstalledAsync(progress, new CancellationToken(canceled: true));
+
+        Assert.Equal([1.0], progress.Values);
+    }
+
+    [Fact]
+    public async Task Cancelling_during_the_install_keeps_nothing_and_cancels_the_task()
+    {
+        var model = new FakeSpeechModel { IsInstalled = false };
+        using var cancellation = new CancellationTokenSource();
+        var progress = new CancelAt(0.5, cancellation);
+
+        var installing = model.EnsureInstalledAsync(progress, cancellation.Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => installing);
+        Assert.True(installing.IsCanceled);
+        Assert.False(model.IsInstalled);
+    }
+
+    private sealed class CancelAt(double fraction, CancellationTokenSource cancellation) : IProgress<double>
+    {
+        public void Report(double value)
+        {
+            if (value >= fraction)
+                cancellation.Cancel();
+        }
+    }
+
+    [Fact]
     public async Task A_failed_install_leaves_the_model_uninstalled()
     {
         var model = new FakeSpeechModel { IsInstalled = false, InstallFailure = new HttpRequestException("No network.") };

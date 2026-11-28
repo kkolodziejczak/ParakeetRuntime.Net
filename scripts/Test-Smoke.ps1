@@ -95,6 +95,7 @@ function New-SmokeCorpus {
 }
 
 function Invoke-Corpus([string] $exe, [string] $corpus, [string] $device, [string] $name) {
+    $ErrorActionPreference = 'Continue'
     $transcripts = Join-Path $work "$name.tsv"
     $log = Join-Path $work "$name.log"
     $arguments = @('--corpus', $corpus, '--device', $device, '--passes', $Passes, '--cut', '--out', $transcripts)
@@ -107,8 +108,12 @@ function Invoke-Corpus([string] $exe, [string] $corpus, [string] $device, [strin
 }
 
 function Test-GpuUsable([string] $exe, [string] $corpus) {
-    & $exe --corpus $corpus --device gpu --limit 1 --passes 1 *> (Join-Path $work 'gpu-probe.log')
-    $LASTEXITCODE -eq 0
+    $ErrorActionPreference = 'Continue'
+    $log = Join-Path $work 'gpu-probe.log'
+    & $exe --corpus $corpus --device gpu --limit 1 --passes 1 *> $log
+    if ($LASTEXITCODE -eq 0) { return $true }
+    if (Select-String -Path $log -SimpleMatch 'No usable GPU matched' -Quiet) { return $false }
+    throw "The baseline failed on the GPU for another reason than a missing GPU; see $log."
 }
 
 function Read-Transcripts([string] $path) {
@@ -120,24 +125,27 @@ function Read-Transcripts([string] $path) {
     $byFile
 }
 
-function Compare-Transcripts([string] $baseline, [string] $current) {
-    $expected = Read-Transcripts $baseline
-    $actual = Read-Transcripts $current
-    @(@($expected.Keys) + @($actual.Keys) | Sort-Object -Unique | Where-Object { $expected[$_] -cne $actual[$_] })
+function Compare-Transcripts([string] $reference, [string[]] $others) {
+    $expected = Read-Transcripts $reference
+    foreach ($other in $others) {
+        $actual = Read-Transcripts $other
+        @($expected.Keys) + @($actual.Keys) | Sort-Object -Unique |
+            Where-Object { -not [string]::Equals($expected[$_], $actual[$_], [StringComparison]::Ordinal) }
+    }
 }
 
 function Test-Device([string] $device, [string] $baselineExe, [string] $currentExe, [string] $corpus) {
     $best = @{ baseline = [double]::MaxValue; current = [double]::MaxValue }
-    $runs = @{}
+    $transcripts = [Collections.Generic.List[string]]::new()
     for ($round = 1; $round -le $Rounds; $round++) {
         foreach ($build in @(@('baseline', $baselineExe), @('current', $currentExe))) {
             $run = Invoke-Corpus $build[1] $corpus $device "$device-$($build[0])-$round"
-            $runs[$build[0]] = $run
+            $transcripts.Add($run.Transcripts)
             $best[$build[0]] = [Math]::Min($best[$build[0]], $run.Seconds)
             Write-Host ("  {0} {1} round {2}: best pass {3:0.00} s" -f $device, $build[0], $round, $run.Seconds)
         }
     }
-    $different = @(Compare-Transcripts $runs.baseline.Transcripts $runs.current.Transcripts)
+    $different = @(Compare-Transcripts $transcripts[0] $transcripts.GetRange(1, $transcripts.Count - 1) | Sort-Object -Unique)
     $slowdown = $best.current / $best.baseline - 1
     Write-Host ("  {0}: transcripts {1}, best pass {2:0.00} s against {3:0.00} s ({4:+0.0;-0.0}%)" -f $device,
         $(if ($different.Count) { "DIFFER in $($different -join ', ')" } else { 'identical' }), $best.current, $best.baseline, (100 * $slowdown))
@@ -152,6 +160,7 @@ $corpus = New-SmokeCorpus
 dotnet build-server shutdown *> $null
 
 $passed = $true
+$compared = 0
 foreach ($device in $Devices) {
     if ($device -eq 'gpu' -and -not (Test-GpuUsable $baselineExe $corpus)) {
         Write-Host 'The baseline finds no usable GPU on this machine; the GPU check is skipped.'
@@ -159,6 +168,11 @@ foreach ($device in $Devices) {
     }
     Write-Host "Running on $device..."
     $passed = (Test-Device $device $baselineExe $currentExe $corpus) -and $passed
+    $compared++
+}
+if ($compared -eq 0) {
+    Write-Host 'FAIL: nothing was compared.'
+    exit 1
 }
 if ($passed) {
     Write-Host 'PASS'

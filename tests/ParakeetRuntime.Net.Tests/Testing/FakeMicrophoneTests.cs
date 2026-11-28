@@ -76,6 +76,16 @@ public sealed class FakeMicrophoneTests
     }
 
     [Fact]
+    public void A_device_is_found_by_its_id_even_when_its_name_changed()
+    {
+        var renamed = FakeMicrophone.Device with { Name = "Headset (renamed)" };
+
+        using var recording = new FakeMicrophone(new float[10]).StartRecording(renamed);
+
+        Assert.Equal(10, recording.Stop().Length);
+    }
+
+    [Fact]
     public void A_device_that_is_not_listed_is_no_longer_connected()
     {
         var microphone = new FakeMicrophone();

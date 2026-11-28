@@ -79,11 +79,29 @@ public sealed class FakeSpeechEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task A_missing_file_is_FileNotFoundException()
+    public async Task A_missing_file_is_FileNotFoundException_even_with_a_cancelled_token_like_the_real_engine()
     {
         using var engine = new FakeSpeechEngine();
+        var missing = Path.Combine(folder, "missing.wav");
 
-        await Assert.ThrowsAsync<FileNotFoundException>(() => engine.TranscribeWavAsync(Path.Combine(folder, "missing.wav")));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => engine.TranscribeWavAsync(missing));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => engine.TranscribeWavAsync(missing, new CancellationToken(canceled: true)));
+    }
+
+    [Fact]
+    public async Task A_held_file_stays_open_until_its_transcription_finishes_like_the_real_engine()
+    {
+        using var engine = new FakeSpeechEngine();
+        var path = SilentWav("held.wav");
+        engine.HoldTranscriptions();
+
+        var transcribing = engine.TranscribeWavAsync(path);
+        await engine.WaitForRequestsAsync(1).WaitAsync(TimeSpan.FromSeconds(10));
+        var deletingWhileHeld = Record.Exception(() => File.Delete(path));
+        engine.ReleaseTranscriptions();
+        await transcribing.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.IsType<IOException>(deletingWhileHeld);
     }
 
     [Fact]
