@@ -30,8 +30,9 @@ ships. Keep it that way, so that any `net10.0` application can reference the pac
   `MicrophoneRecording` and `MicrophoneDevice` (`Recording`); everything else in the engine is
   internal. Design a change to it before making more types public, and change the fakes in
   `ParakeetRuntime.Net.Testing` with it.
-- Every method stays at cyclomatic complexity 6 or less: CA1502 warns above that
-  (`CodeMetricsConfig.txt`, enabled in `.editorconfig`). Split a method instead of raising the limit.
+- Every method, in the library, the CLI, the testing package and the tests, stays at cyclomatic
+  complexity 6 or less: CA1502 fails the build above that (`CodeMetricsConfig.txt`, an error in
+  `.editorconfig`). Split a method instead of raising the limit.
 - Keep the shaders as embedded resources and the attribution to NeMo-Speech.cpp. Port more of
   NeMo-Speech.cpp only with an update to [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - `SpeechModel.Default()` keeps the model in `%LOCALAPPDATA%\ParakeetRuntime\models`. The tests
