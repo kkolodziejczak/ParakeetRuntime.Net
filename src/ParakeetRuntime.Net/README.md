@@ -9,11 +9,11 @@ dotnet add package ParakeetRuntime.Net
 ```
 
 ```csharp
-using ParakeetRuntime.Net;
+using ParakeetRuntime.Net.Models;
 
 var model = SpeechModel.Default();
-await model.EnsureInstalledAsync();                       // downloads and checks the model once (714 MB)
-using var engine = await SpeechEngine.LoadAsync(model);   // uses the GPU if one is usable, else the CPU
+await model.EnsureInstalledAsync();                 // downloads and checks the model once (714 MB)
+using var engine = await model.LoadAsync();         // uses the GPU if one is usable, else the CPU
 string text = await engine.TranscribeWavAsync("hello.wav");
 ```
 
@@ -21,15 +21,17 @@ string text = await engine.TranscribeWavAsync("hello.wav");
 
 We don't bundle the weights in the package because the file is 714 MB. `SpeechModel.Default()` stores it in `%LOCALAPPDATA%\ParakeetRuntime\models`, and `EnsureInstalledAsync` downloads it once and verifies its exact size and SHA-256 before keeping it. It is safe to call on every start; pass an `IProgress<double>` if you want download progress. To store the model elsewhere, construct `new SpeechModel(folder, SpeechModel.Parakeet)`. On an offline machine, copy the GGUF file over and call `InstallFromFileAsync(path, progress, cancellationToken)` to run the same size and hash check.
 
-Load `SpeechEngine` once and reuse that instance for the life of your app. Loading reads the 714 MB weights file and sets up the CPU or GPU backend, so you don't want to do it per call. One engine transcribes one clip at a time; concurrent calls wait their turn, and a `CancellationToken` cancels a waiting call or stops a long clip between pieces (a piece that has started finishes). Calling `Dispose` waits for any running call to finish and frees GPU and managed memory right away.
+Load the engine once and reuse that instance for the life of your app. Loading reads the 714 MB weights file and sets up the CPU or GPU backend, so you don't want to do it per call. One engine transcribes one clip at a time; concurrent calls wait their turn, and a `CancellationToken` cancels a waiting call or stops a long clip between pieces (a piece that has started finishes). Calling `Dispose` waits for any running call to finish and frees GPU and managed memory right away.
 
-By default, `SpeechEngine.LoadAsync` picks a usable discrete Direct3D 12 GPU through the DLLs Windows already ships (tested on NVIDIA and Intel) and falls back to the CPU if none qualifies. It skips integrated GPUs, because the CPU path beat them on both machines we measured; name one with `GpuNameContains` to use it anyway. Pass `new SpeechEngineOptions(UseGpu: false)` to stay on the CPU, or `new SpeechEngineOptions(GpuNameContains: "RTX")` to match a specific adapter by name, still falling back to the CPU if none matches. Check `engine.Backend` and `engine.IsUsingGpu` to see where the model landed.
+By default, `model.LoadAsync()` picks a usable discrete Direct3D 12 GPU through the DLLs Windows already ships (tested on NVIDIA and Intel) and falls back to the CPU if none qualifies. It skips integrated GPUs, because the CPU path beat them on both machines we measured; name one with `GpuNameContains` to use it anyway. Pass `new SpeechEngineOptions(UseGpu: false)` from `ParakeetRuntime.Net.Transcription` to stay on the CPU, or `new SpeechEngineOptions(GpuNameContains: "RTX")` to match a specific adapter by name, still falling back to the CPU if none matches. Check `engine.Backend` and `engine.IsUsingGpu` to see where the model landed.
 
 `TranscribeWavAsync` takes a file path or a `Stream` (non-seekable streams work and are left open) and accepts WAV audio up to 10 minutes long: PCM at 8, 16, 24, or 32 bits, or IEEE float at 32 or 64 bits, 1 to 8 channels, at 8 to 192 kHz. Anything else throws `InvalidDataException`, so convert MP3 or other formats before passing them in. If you already have 16 kHz mono float samples in the range -1 to 1, `TranscribeAsync(float[])` takes them directly with no length limit.
 
-To capture from a microphone instead of reading a file, call `Microphone.StartRecording()` for Windows' default mic, or pick one from `Microphone.Devices()`. It records into memory as 16 kHz mono samples and stops at 10 minutes by default unless you pass another `longest` `TimeSpan`. Call `Stop()` on the recording to get the `float[]` for `TranscribeAsync`, and dispose the recording when you're done so its buffers are cleared.
+To capture from a microphone instead of reading a file, create a `new Microphone()` from `ParakeetRuntime.Net.Recording` and call `StartRecording()` for Windows' default mic, or pick one from `Devices()`. It records into memory as 16 kHz mono samples and stops at 10 minutes by default unless you pass another `longest` `TimeSpan`. Call `Stop()` on the recording to get the `float[]` for `TranscribeAsync`, and dispose the recording when you're done so its buffers are cleared. `Microphone` holds no state, so one instance can serve the whole app.
 
 Audio longer than 20 seconds is cut at its quietest points into pieces of 20 seconds or less, and the piece transcripts are joined with a space. We split long audio because the model starts dropping whole sentences when given long inputs in one shot. The model detects the language on its own across the 25 European languages of Parakeet TDT 0.6B v3 and writes punctuation and capitalization, so there is no language setting. Silent audio can occasionally come back as a stray word such as `"Yeah."`.
+
+When you test code that uses the library, take `ISpeechModel`, `ISpeechEngine`, `IMicrophone`, and `IMicrophoneRecording` instead of the concrete classes; each interface sits in the same namespace as its implementation. Add [ParakeetRuntime.Net.Testing](https://www.nuget.org/packages/ParakeetRuntime.Net.Testing) to your test project for `FakeSpeechModel`, `FakeSpeechEngine`, and `FakeMicrophone`, so your tests run without the 714 MB model or needing a GPU or microphone.
 
 ## Speed
 
