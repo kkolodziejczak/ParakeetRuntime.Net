@@ -10,6 +10,7 @@ Repository-specific guidance. Inspect the current code and scripts before acting
 | `src/ParakeetRuntime.Net` | The engine library, packed as the `ParakeetRuntime.Net` NuGet package. Plain `net10.0`, marked Windows-only. |
 | `src/ParakeetRuntime.Net.Cli` | `parakeet-runtime.exe`, published self-contained as one file: the user commands `transcribe`, `record`, `download` and `serve` (`ConsoleCommands.cs`; the HTTP server on Kestrel, loopback only, in `LocalServer.cs` and `ModelState.cs`; the page it serves at `/` is the embedded `Page.html`, whose script hash `Page.cs` puts in the Content-Security-Policy), and the benchmarks (`--corpus`, `--list-gpus`, `--cpu-bench`, `--gemm-bench`, `--session-memory`). |
 | `tests/ParakeetRuntime.Net.Tests` | xUnit tests: kernels, GGUF reading, GPU kernels (skipped without a GPU), and the real model (skipped when it isn't installed). |
+| `scripts/Test-Smoke.ps1` | The quick check after an engine change: same transcripts and speed as a baseline build, on the acceptance clips. |
 | `scripts/Run-Matrix.ps1` | The full speed matrix against NeMo-Speech.cpp, one run at a time, through `parakeet-runtime.exe --corpus`. |
 | `scripts/Build-Release.ps1` | Builds the unsigned release files into `artifacts\release\<version>`. |
 | `scripts/Test-ReleaseArtifacts.ps1` | Checks those files, and their signatures when given a thumbprint. |
@@ -74,7 +75,10 @@ dotnet test ParakeetRuntime.Net.slnx --configuration Release
 - CI (`.github/workflows/ci.yml`) runs all three on every pull request and push to `master`.
 - Hosted runners have no GPU. GPU tests must skip cleanly there and run on a local machine.
 - Every engine change compares transcripts against the reference output and states the speed
-  before and after, measured on the same machine, model and audio.
+  before and after, measured on the same machine, model and audio. `scripts/Test-Smoke.ps1` does
+  both in a few minutes against `origin/master` (see
+  [docs/benchmarks-howto.md](docs/benchmarks-howto.md#smoke-check)); run it after each step, and the
+  full matrix only after the change lands on `master`.
 
 ## Data and claims
 

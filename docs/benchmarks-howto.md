@@ -1,8 +1,25 @@
 # Running the benchmarks
 
-How to run the corpus benchmark, the session memory check and the benchmark matrix, with every option.
+How to run the smoke check, the corpus benchmark, the session memory check and the benchmark matrix, with every option.
 
-All three need a Release build of `parakeet-runtime.exe` (`src/ParakeetRuntime.Net.Cli`). Without
+## Smoke check
+
+A few minutes' check that a change still transcribes the same text at the same speed. Run it after every
+engine change; the matrix below is for published numbers.
+
+```powershell
+.\scripts\Test-Smoke.ps1 [-Baseline origin/master] [-Tolerance 0.05] [-Rounds 3] [-Passes 3] [-Affinity 5500] [-Devices cpu,gpu]
+```
+
+It builds `parakeet-runtime.exe` from the working tree and from `-Baseline` (once per commit, kept in
+`%TEMP%\parakeet-smoke`), then runs both through the corpus benchmark with `--cut` on the eight acceptance
+clips in `scripts/acceptance/audio` and on one file that joins them with 0.5 s of silence (about 60 s, so it
+is cut into pieces). It fails when any transcript differs from the baseline's, or when the working tree's
+best pass is more than `-Tolerance` slower than the baseline's. The builds take turns `-Rounds` times on each
+device, so thermal drift hits both. Without a usable GPU, the GPU check is skipped. Logs and transcripts stay
+in `%TEMP%\parakeet-smoke`.
+
+The other three need a Release build of `parakeet-runtime.exe` (`src/ParakeetRuntime.Net.Cli`). Without
 `--model`, they use the model installed in `%LOCALAPPDATA%\ParakeetRuntime\models`.
 
 ## Corpus benchmark
