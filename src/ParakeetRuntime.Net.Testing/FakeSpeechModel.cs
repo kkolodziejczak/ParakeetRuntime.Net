@@ -105,7 +105,7 @@ public sealed class FakeSpeechModel(IReadOnlyDictionary<string, string>? transcr
         CompletedTask.Of<ISpeechEngine>(() => Load(options ?? new SpeechEngineOptions()), cancellationToken);
 
     private bool NameMatches(string? nameContains) =>
-        string.IsNullOrWhiteSpace(nameContains) || GpuName.Contains(nameContains.Trim(), StringComparison.OrdinalIgnoreCase);
+        string.IsNullOrWhiteSpace(nameContains) || GpuName.Contains(nameContains, StringComparison.OrdinalIgnoreCase);
 
     private FakeSpeechEngine Load(SpeechEngineOptions options)
     {

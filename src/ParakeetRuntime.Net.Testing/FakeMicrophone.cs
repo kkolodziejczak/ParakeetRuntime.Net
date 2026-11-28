@@ -45,7 +45,7 @@ public sealed class FakeMicrophone : IMicrophone
 
     /// <summary>A computer without a microphone: no devices, and recording fails as it does on Windows.</summary>
     public static FakeMicrophone NoDevice() =>
-        new([], [], new IOException("Windows has no microphone to record from."), recordingFailure: null);
+        new([], [], startFailure: null, recordingFailure: null);
 
     /// <summary>A microphone that cannot start, for example <see cref="UnauthorizedAccessException"/> when the privacy settings block it.</summary>
     /// <param name="failure">The exception <see cref="StartRecording"/> throws.</param>
@@ -75,11 +75,18 @@ public sealed class FakeMicrophone : IMicrophone
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(cap, TimeSpan.Zero, nameof(longest));
         if (startFailure is not null)
             throw startFailure;
-        if (device is not null && !devices.Contains(device))
-            throw new IOException("That microphone is no longer connected.");
+        RequireConnected(device);
         var recording = new FakeMicrophoneRecording(recorded, cap, recordingFailure);
         lock (gate)
             recordings.Add(recording);
         return recording;
+    }
+
+    private void RequireConnected(MicrophoneDevice? device)
+    {
+        if (device is null && devices.Count == 0)
+            throw new IOException("Windows has no microphone to record from.");
+        if (device is not null && !devices.Contains(device))
+            throw new IOException("That microphone is no longer connected.");
     }
 }

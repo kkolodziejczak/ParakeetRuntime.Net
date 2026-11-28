@@ -149,12 +149,12 @@ public sealed class LocalServerTests : IAsyncDisposable
     public async Task Polish_text_comes_back_as_plain_UTF_8_in_the_JSON()
     {
         await InstallTheModelAsync();
-        model.Otherwise = "ZaÅ¼Ã³Å‚Ä‡ gÄ™Å›lÄ… jaÅºÅ„.";
+        model.Otherwise = "Zażółć gęślą jaźń.";
         using var client = await StartReadyAsync();
 
         using var response = await client.PostAsync("/v1/audio/transcriptions", Upload(Wav(seconds: 1)));
 
-        Assert.Contains("\"ZaÅ¼Ã³Å‚Ä‡ gÄ™Å›lÄ… jaÅºÅ„.\"", Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync()));
+        Assert.Contains("\"Zażółć gęślą jaźń.\"", Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync()));
     }
 
     [Fact]

@@ -47,6 +47,7 @@ function Get-BaselineExe([string] $ref) {
     New-Item -ItemType Directory -Force $source | Out-Null
     $zip = Join-Path $folder 'source.zip'
     git -C $repo archive --format=zip -o $zip $sha
+    if ($LASTEXITCODE -ne 0) { throw "git archive of $sha failed." }
     Expand-Archive $zip $source
     Build-Cli $source (Join-Path $folder 'exe')
 }
@@ -110,11 +111,19 @@ function Test-GpuUsable([string] $exe, [string] $corpus) {
     $LASTEXITCODE -eq 0
 }
 
+function Read-Transcripts([string] $path) {
+    $byFile = @{}
+    foreach ($line in [IO.File]::ReadAllLines($path)) {
+        $file, $text = $line -split "`t", 2
+        $byFile[$file] = $text
+    }
+    $byFile
+}
+
 function Compare-Transcripts([string] $baseline, [string] $current) {
-    $expected = @{}
-    Import-Csv $baseline -Delimiter "`t" -Header File, Text | ForEach-Object { $expected[$_.File] = $_.Text }
-    $actual = Import-Csv $current -Delimiter "`t" -Header File, Text
-    @($actual | Where-Object { $expected[$_.File] -cne $_.Text } | ForEach-Object { $_.File }) + @($expected.Keys | Where-Object { $_ -notin $actual.File })
+    $expected = Read-Transcripts $baseline
+    $actual = Read-Transcripts $current
+    @(@($expected.Keys) + @($actual.Keys) | Sort-Object -Unique | Where-Object { $expected[$_] -cne $actual[$_] })
 }
 
 function Test-Device([string] $device, [string] $baselineExe, [string] $currentExe, [string] $corpus) {
@@ -144,8 +153,8 @@ dotnet build-server shutdown *> $null
 
 $passed = $true
 foreach ($device in $Devices) {
-    if ($device -eq 'gpu' -and -not (Test-GpuUsable $currentExe $corpus)) {
-        Write-Host 'No usable GPU on this machine; the GPU check is skipped.'
+    if ($device -eq 'gpu' -and -not (Test-GpuUsable $baselineExe $corpus)) {
+        Write-Host 'The baseline finds no usable GPU on this machine; the GPU check is skipped.'
         continue
     }
     Write-Host "Running on $device..."
