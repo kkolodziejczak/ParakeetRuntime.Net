@@ -1,5 +1,5 @@
-using ParakeetRuntime.Net.Transcription;
 using ParakeetRuntime.Net.Transcription.ModelFile;
+using ParakeetRuntime.Net.Transcription;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 

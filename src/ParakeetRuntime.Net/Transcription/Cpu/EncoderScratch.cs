@@ -1,4 +1,5 @@
 // Part of ParakeetRuntime.Net; a C# port of NeMo-Speech.cpp (Apache-2.0), see THIRD-PARTY-NOTICES.md.
+using ParakeetRuntime.Net.Transcription.Cpu.Kernels;
 namespace ParakeetRuntime.Net.Transcription.Cpu;
 
 internal sealed class EncoderScratch

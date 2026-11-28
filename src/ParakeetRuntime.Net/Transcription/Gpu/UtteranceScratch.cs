@@ -1,4 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
+using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
+using ParakeetRuntime.Net.Transcription.Gpu.Encoder;
 using ParakeetRuntime.Net.Transcription.ModelFile;
 
 namespace ParakeetRuntime.Net.Transcription.Gpu;

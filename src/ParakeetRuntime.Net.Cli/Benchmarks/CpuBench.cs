@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
+using ParakeetRuntime.Net.Transcription.Cpu.Kernels;
 using ParakeetRuntime.Net.Transcription.Cpu;
 using ParakeetRuntime.Net.Transcription.ModelFile;
 

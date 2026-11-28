@@ -1,6 +1,10 @@
 using System.Diagnostics;
+using ParakeetRuntime.Net.Transcription.Gpu.Decoder;
+using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
+using ParakeetRuntime.Net.Transcription.Gpu.Encoder;
+using ParakeetRuntime.Net.Transcription.Gpu.Weights;
 using ParakeetRuntime.Net.Transcription.ModelFile;
-using static ParakeetRuntime.Net.Transcription.Gpu.D3D12Native;
+using static ParakeetRuntime.Net.Transcription.Gpu.Direct3D.D3D12Native;
 
 namespace ParakeetRuntime.Net.Transcription.Gpu;
 

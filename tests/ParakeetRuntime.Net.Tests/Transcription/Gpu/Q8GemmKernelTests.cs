@@ -1,4 +1,5 @@
-using ParakeetRuntime.Net.Transcription.Cpu;
+using ParakeetRuntime.Net.Transcription.Cpu.Kernels;
+using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 using ParakeetRuntime.Net.Transcription.Gpu;
 using ParakeetRuntime.Net.Transcription.ModelFile;
 

@@ -1,5 +1,5 @@
-using ParakeetRuntime.Net.Transcription.Gpu;
-using static ParakeetRuntime.Net.Transcription.Gpu.D3D12Native;
+using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
+using static ParakeetRuntime.Net.Transcription.Gpu.Direct3D.D3D12Native;
 
 namespace ParakeetRuntime.Net.Tests.Transcription.Gpu;
 
