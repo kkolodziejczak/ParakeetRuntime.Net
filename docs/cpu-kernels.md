@@ -1,4 +1,4 @@
-This document explains how the CPU encoder kernels in `src/ParakeetRuntime.Net/Kernels.cs` work and why they are built this way.
+This document explains how the CPU encoder kernels in `src/ParakeetRuntime.Net/Transcription/Cpu/Kernels.cs` work and why they are built this way.
 
 # CPU kernels
 

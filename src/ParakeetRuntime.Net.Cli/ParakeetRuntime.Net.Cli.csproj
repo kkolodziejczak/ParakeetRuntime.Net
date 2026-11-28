@@ -18,7 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Page.html" LogicalName="ParakeetRuntime.Net.Cli.Page.html" />
+    <EmbeddedResource Include="Server\Views\Page.html" LogicalName="ParakeetRuntime.Net.Cli.Server.Views.Page.html" />
   </ItemGroup>
 
   <ItemGroup>
