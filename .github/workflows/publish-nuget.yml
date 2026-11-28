@@ -1,6 +1,6 @@
 name: Publish to NuGet
 
-# Publishing a drafted release pushes its signed package to nuget.org through trusted publishing:
+# Publishing a drafted release pushes its signed packages to nuget.org through trusted publishing:
 # NuGet/login trades this job's GitHub OIDC token for a short-lived API key, so no key is stored.
 # Needs the nuget.org trusted publishing policy for this workflow and the signing certificate
 # registered on the nuget.org account (see AGENTS.md).
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   push:
-    name: Push the signed package to nuget.org
+    name: Push the signed packages to nuget.org
     runs-on: windows-latest
     timeout-minutes: 10
     permissions:
@@ -30,7 +30,7 @@ jobs:
         with:
           user: kkolodziejczak # the nuget.org account that owns the trusted publishing policy
 
-      - name: Download, verify and push the package
+      - name: Download, verify and push the packages
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,14 +38,18 @@ jobs:
           NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
         run: |
           if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Release tag '$env:TAG' is not vMAJOR.MINOR.PATCH." }
-          $name = "ParakeetRuntime.Net.$($Matches[1]).nupkg"
-          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern $name --pattern "$name.sha256" --dir release
-          if ($LASTEXITCODE -ne 0) { throw "Could not download $name from release $env:TAG." }
-          $expected = (Get-Content -LiteralPath "release/$name.sha256" -Raw).Split(' ')[0]
-          $actual = (Get-FileHash -LiteralPath "release/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) { throw "$name has SHA-256 $actual; its .sha256 file says $expected." }
-          # Refuses an unsigned or altered package.
-          dotnet nuget verify "release/$name" --all
-          if ($LASTEXITCODE -ne 0) { throw "dotnet nuget verify failed with exit code $LASTEXITCODE." }
-          dotnet nuget push "release/$name" --source https://api.nuget.org/v3/index.json --api-key $env:NUGET_API_KEY --skip-duplicate
-          if ($LASTEXITCODE -ne 0) { throw "dotnet nuget push failed with exit code $LASTEXITCODE." }
+          $version = $Matches[1]
+          # The library first: the testing package depends on exactly this version of it.
+          foreach ($id in 'ParakeetRuntime.Net', 'ParakeetRuntime.Net.Testing') {
+            $name = "$id.$version.nupkg"
+            gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern $name --pattern "$name.sha256" --dir release
+            if ($LASTEXITCODE -ne 0) { throw "Could not download $name from release $env:TAG." }
+            $expected = (Get-Content -LiteralPath "release/$name.sha256" -Raw).Split(' ')[0]
+            $actual = (Get-FileHash -LiteralPath "release/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) { throw "$name has SHA-256 $actual; its .sha256 file says $expected." }
+            # Refuses an unsigned or altered package.
+            dotnet nuget verify "release/$name" --all
+            if ($LASTEXITCODE -ne 0) { throw "dotnet nuget verify of $name failed with exit code $LASTEXITCODE." }
+            dotnet nuget push "release/$name" --source https://api.nuget.org/v3/index.json --api-key $env:NUGET_API_KEY --skip-duplicate
+            if ($LASTEXITCODE -ne 0) { throw "dotnet nuget push of $name failed with exit code $LASTEXITCODE." }
+          }

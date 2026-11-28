@@ -7,9 +7,10 @@ Repository-specific guidance. Inspect the current code and scripts before acting
 | Path | Purpose |
 | --- | --- |
 | `ParakeetRuntime.Net.slnx` | The solution. |
-| `src/ParakeetRuntime.Net` | The engine library, packed as the `ParakeetRuntime.Net` NuGet package. Plain `net10.0`, marked Windows-only. |
-| `src/ParakeetRuntime.Net.Cli` | `parakeet-runtime.exe`, published self-contained as one file: the user commands `transcribe`, `record`, `download` and `serve` (`ConsoleCommands.cs`; the HTTP server on Kestrel, loopback only, in `LocalServer.cs` and `ModelState.cs`; the page it serves at `/` is the embedded `Page.html`, whose script hash `Page.cs` puts in the Content-Security-Policy), and the benchmarks (`--corpus`, `--list-gpus`, `--cpu-bench`, `--gemm-bench`, `--session-memory`). |
-| `tests/ParakeetRuntime.Net.Tests` | xUnit tests: kernels, GGUF reading, GPU kernels (skipped without a GPU), and the real model (skipped when it isn't installed). |
+| `src/ParakeetRuntime.Net` | The engine library, packed as the `ParakeetRuntime.Net` NuGet package. Plain `net10.0`, marked Windows-only. One folder and namespace per feature: `Transcription` (with `ModelFile`, `Cpu` and `Gpu`), `AudioConversion`, `Recording`, `Models`. |
+| `src/ParakeetRuntime.Net.Testing` | The `ParakeetRuntime.Net.Testing` package: `FakeSpeechModel`, `FakeSpeechEngine` and `FakeMicrophone` for apps' tests. It uses the library's internal WAV reader, so it depends on exactly the same version. |
+| `src/ParakeetRuntime.Net.Cli` | `parakeet-runtime.exe`, published self-contained as one file: the user commands `transcribe`, `record`, `download` and `serve` in `Commands/`; the HTTP server on Kestrel, loopback only, in `Server/` (one class per route in `Controllers/`, the upload reading in `Transcriptions/`, the reply records and model state in `Models/`, and in `Views/` the embedded `Page.html` served at `/`, whose script hash `Page.cs` puts in the Content-Security-Policy); and the benchmarks in `Benchmarks/` (`--corpus`, `--list-gpus`, `--cpu-bench`, `--gemm-bench`, `--session-memory`). |
+| `tests/ParakeetRuntime.Net.Tests` | xUnit tests in the same feature folders: kernels, GGUF reading, GPU kernels (skipped without a GPU), the fakes, and the real model (skipped when it isn't installed). The skip conditions are in `Conditions/`. |
 | `scripts/Test-Smoke.ps1` | The quick check after an engine change: same transcripts and speed as a baseline build, on the acceptance clips. |
 | `scripts/Run-Matrix.ps1` | The full speed matrix against NeMo-Speech.cpp, one run at a time, through `parakeet-runtime.exe --corpus`. |
 | `scripts/Build-Release.ps1` | Builds the unsigned release files into `artifacts\release\<version>`. |
@@ -23,9 +24,14 @@ ships. Keep it that way, so that any `net10.0` application can reference the pac
 
 ## The engine
 
-- The public API is `SpeechEngine`, `SpeechEngineOptions`, `SpeechModel`, `Microphone`,
-  `MicrophoneDevice` and `MicrophoneRecording`; everything else in the engine is internal.
-  Design a change to it before making more types public.
+- The public API is one interface per feature with its implementation: `ISpeechModel` and
+  `SpeechModel` with `SpeechModelFile` (`Models`), `ISpeechEngine` and `SpeechEngine` with
+  `SpeechEngineOptions` (`Transcription`), and `IMicrophone`, `IMicrophoneRecording`, `Microphone`,
+  `MicrophoneRecording` and `MicrophoneDevice` (`Recording`); everything else in the engine is
+  internal. Design a change to it before making more types public, and change the fakes in
+  `ParakeetRuntime.Net.Testing` with it.
+- Every method stays at cyclomatic complexity 6 or less: CA1502 warns above that
+  (`CodeMetricsConfig.txt`, enabled in `.editorconfig`). Split a method instead of raising the limit.
 - Keep the shaders as embedded resources and the attribution to NeMo-Speech.cpp. Port more of
   NeMo-Speech.cpp only with an update to [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - `SpeechModel.Default()` keeps the model in `%LOCALAPPDATA%\ParakeetRuntime\models`. The tests
@@ -118,10 +124,10 @@ dotnet test ParakeetRuntime.Net.slnx --configuration Release
 3. Push the tag `vX.Y.Z`. `release.yml` tests and builds, then waits for signing.
 4. Run `gh release-signing approve -Tag vX.Y.Z` and type the SimplySign phone code. The signing
    job (in [gh-release-signing](https://github.com/kkolodziejczak/gh-release-signing)) signs
-   `parakeet-runtime.exe`, `ParakeetRuntime.Net.dll` inside the package, and the package, all in one
-   approval.
-5. Review the draft release, then publish it. `publish-nuget.yml` pushes the signed package to
-   nuget.org.
+   `parakeet-runtime.exe`, `ParakeetRuntime.Net.dll` and `ParakeetRuntime.Net.Testing.dll` inside
+   their packages, and both packages, all in one approval.
+5. Review the draft release, then publish it. `publish-nuget.yml` pushes both signed packages to
+   nuget.org, the library first.
 
 A manual run of `release.yml` from a branch builds unsigned test files and never signs or
 releases.
@@ -153,10 +159,11 @@ Start-Process powershell.exe -WorkingDirectory (Get-Location) -ArgumentList '-No
 - `publish-nuget.yml` pushes through nuget.org trusted publishing, so no API key is stored. On
   nuget.org, add a trusted publishing policy (Repository owner `kkolodziejczak`, Repository
   `ParakeetRuntime.Net`, Workflow file `publish-nuget.yml`, Environment empty, scope "Push new
-  packages and package versions", package glob `ParakeetRuntime.Net`). The workflow logs in as the
+  packages and package versions", package glob `ParakeetRuntime.Net*`). The workflow logs in as the
   nuget.org user `kkolodziejczak`, which owns that policy (set up on 2026-11-22). The glob must
-  match the package ID exactly or with a wildcard: with `ParakeetRuntime` the login worked but the
-  push got 403 (the first v0.5.0 publish, 2026-11-27).
+  match every package ID exactly or with a wildcard: with `ParakeetRuntime` the login worked but the
+  push got 403 (the first v0.5.0 publish, 2026-11-27). It was `ParakeetRuntime.Net` until 0.6.0
+  added `ParakeetRuntime.Net.Testing`, which that glob does not match.
 - nuget.org accepts a signed package only after its certificate is registered on the account:
   export the public certificate (`.cer`) from a signed `parakeet-runtime.exe` and upload it in the
   nuget.org account settings. Repeat after each yearly certificate renewal.
