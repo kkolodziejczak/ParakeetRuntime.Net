@@ -1,18 +1,18 @@
-This document explains how the CPU encoder kernels in `src/ParakeetRuntime.Net/Transcription/Cpu/Kernels.cs` work and why they are built this way.
+This document explains how the CPU encoder kernels in `src/ParakeetRuntime.Net/Transcription/Cpu/Kernels/` work and why they are built this way.
 
 # CPU kernels
 
 ## Instruction sets
 
-- The fast paths need AVX2 and FMA (`HasAvx2AndFma`). Not every Windows 11 CPU has them (for
+- The fast paths need AVX2 and FMA (`CpuInstructions.HasAvx2AndFma`). Not every Windows 11 CPU has them (for
   example the Pentium Silver N6000). There, 128-bit vectors (SSE2 on x64, NEON on ARM) stand in.
   They are slower and give the same results within rounding.
-- `MultiplyAdd` fuses `a * b + c` only where the CPU has FMA. Software FMA would be far slower than
+- `FloatGemm.MultiplyAdd` fuses `a * b + c` only where the CPU has FMA. Software FMA would be far slower than
   a separate multiply and add.
 
 ## int8 matrix products
 
-`Int8Path` lists the int8 products from slowest to fastest. `Kernels.BestPath` is the fastest one
+`Int8Path` lists the int8 products from slowest to fastest. `CpuInstructions.BestInt8Path` is the fastest one
 this CPU has, and the weights are packed for it once, at load.
 
 | Path | Instruction | Operands | CPUs |
@@ -22,14 +22,14 @@ this CPU has, and the weights are packed for it once, at load.
 | `AvxVnni` | `vpdpbusd` | unsigned x signed | Alder Lake and later, Zen 5 |
 | `AvxVnniInt8` | `vpdpbssd` | signed x signed | Arrow Lake, Lunar Lake and later |
 
-`Linear` computes `Y[M,N] = act(X[M,K] * W[N,K]^T + bias)`. X arrives as floats and is quantized
-first. `LinearAdd` computes `target[M,N] += scale * (X[M,K] * W[N,K]^T + bias)`: a residual step
+`Q8Linear.Apply` computes `Y[M,N] = act(X[M,K] * W[N,K]^T + bias)`. X arrives as floats and is quantized
+first. `Q8Linear.AddScaled` computes `target[M,N] += scale * (X[M,K] * W[N,K]^T + bias)`: a residual step
 without a buffer for Y. The `Epilogue` (bias, SiLU, scaled add) runs on each output while it is
 still in a register.
 
 ### Packing
 
-`Pack` takes over the arrays of the `Q8Matrix` it is given; that matrix is not usable afterwards.
+`Q8Weights.Pack` takes over the arrays of the `Q8Matrix` it is given; that matrix is not usable afterwards.
 Groups of 8 rows are packed in parallel, each into its own part of the output, moving the 4-byte
 runs as whole `int` words.
 
@@ -55,7 +55,7 @@ runs as whole `int` words.
 
 ### Tiles
 
-- `PackedQ8Gemm` gives each thread a run of 8-row weight groups, which stay in L1 while all rows
+- `PackedQ8Gemm.Multiply` gives each thread a run of 8-row weight groups, which stay in L1 while all rows
   of X pass.
 - Where two groups remain, `Tile4x16` takes four rows of X against both: 16 outputs per row. 6
   loads feed 8 multiply-adds (the 4 x 8 tile, `Tile4`, needs 5 loads for 4). The float sums spill
@@ -72,12 +72,12 @@ runs as whole `int` words.
 - `Avx2Dot`: `|w|` times x with the sign of w, in pairs to int16, then to int32. The pair fits in
   int16 (`2 * 128 * 127`). The absolute value goes to w, as in ggml: `|-128|` is 128 as unsigned,
   while x, quantized to -127..127, can always be negated.
-- `PortableQ8Gemm` and `BlockDot` multiply two 32-value blocks with 128-bit vectors. Products of
+- `PortableQ8Gemm.Multiply` and `BlockDot` multiply two 32-value blocks with 128-bit vectors. Products of
   int8 fit in int16.
 
 ## Quantizing activations (Q8_0)
 
-`Quantize` turns `X[M,K]` into int8 per 32-value block exactly as NeMo-Speech.cpp does on x86
+`ActivationQuantizer.Quantize` turns `X[M,K]` into int8 per 32-value block exactly as NeMo-Speech.cpp does on x86
 (ggml's AVX2 `quantize_row_q8_0`, `arch/x86/quants.c`):
 
 - scale = `amax / 127`, rounded to fp16;
@@ -112,19 +112,19 @@ How it runs:
 
 ## Float kernels
 
-- `GemmRelu` computes `Y[M,N] = ReLU(X[M,K] * Wt[K,N] + bias)`, with the weights transposed. N must
+- `FloatGemm.GemmRelu` computes `Y[M,N] = ReLU(X[M,K] * Wt[K,N] + bias)`, with the weights transposed. N must
   be a multiple of two vectors (`RequireVectorPairs`); other widths are refused rather than
   written past. The subsampling's pointwise convolutions use it.
-- `FloatRows` does up to 4 rows of `Y = X * W (+ bias, ReLU)` with row strides `ldx`, `ldw`, `ldy`.
+- `FloatGemm.Rows` does up to 4 rows of `Y = X * W (+ bias, ReLU)` with row strides `ldx`, `ldw`, `ldy`.
   Tiles of 4 rows by 2 vectors keep 8 sums in registers.
-- `Transpose` turns `[rows][columns]` into `[columns][stride]` with `stride >= rows`; the padding
-  is zero.
-- `NormRow` (layer norm) needs `d` to be a multiple of the vector width (the model uses 1024 and
+- `CpuTensors.TransposedFloats` reads a `[rows][columns]` float tensor from the model file and
+  returns it as `[columns][rows]`.
+- `LayerNorm.Apply` (row by row in `NormRow`) needs `d` to be a multiple of the vector width (the model uses 1024 and
   640).
 
 ## Relative-position attention
 
-`RelativeAttention` is Transformer-XL relative-position self-attention, as FastConformer uses it,
+`RelativeAttention.Apply` is Transformer-XL relative-position self-attention, as FastConformer uses it,
 for all heads:
 
 ```
@@ -132,7 +132,7 @@ score[i][j] = ((q_i + u).k_j + (q_i + v).p[first + T-1-i+j]) / sqrt(dk)
 ctx_i       = softmax(score_i).V
 ```
 
-`qkv` is `[T][3d]` (q | k | v), positions come from `TransposePositions`, and `ctx` is `[T][d]`.
+`qkv` is `[T][3d]` (q | k | v), positions come from `RelativeAttention.TransposePositions`, and `ctx` is `[T][d]`.
 `first > 0` reads a slice of a position table made for a longer utterance.
 
 - `TransposePositions` stores the positional projections `p[P][d]` as `[d][stride]`, each head's
@@ -162,7 +162,7 @@ ctx_i       = softmax(score_i).V
 
 ## Threads
 
-`ThreadBudget.ForThisProcess` picks the thread count once, and `Kernels` uses it for every
+`ThreadBudget.ForThisProcess` picks the thread count once, and `KernelThreads` uses it for every
 parallel loop:
 
 - one thread per fast core the process may run on, at most `ThreadBudget.Most` (8), so the
@@ -178,8 +178,8 @@ CoreIndex, LastLevelCacheIndex, NumaNodeIndex and EfficiencyClass (1 byte each);
 constants name those offsets. The process affinity mask covers its first processor group only,
 as .NET's `ProcessorAffinity` does, so processors in other groups are always counted.
 
-`Kernels.OverrideThreadBudgetForBenchmark` overrides the budget for `parakeet-runtime --cpu-bench --threads N` (and the
-corpus benchmark), to measure other budgets. Call it before any model runs. `Kernels.ForRanges`
+`KernelThreads.OverrideBudgetForBenchmark` overrides the budget for `parakeet-runtime --cpu-bench --threads N` (and the
+corpus benchmark), to measure other budgets. Call it before any model runs. `KernelThreads.ForRanges`
 gives each thread one contiguous run of `[0, n)`, for work that keeps state along the run.
 
 ## CPU benchmark
@@ -194,7 +194,7 @@ instead of a corpus run.
   same bits.
 - Each kernel's inputs depend only on the kernel and the frame count, so the checksums don't change
   with the order of `--frames`.
-- `LayerShapes` lists one Conformer layer's matrix products as the encoder runs them: output
+- `LayerShape.All` lists one Conformer layer's matrix products as the encoder runs them: output
   columns, input width, rows per frame, times per layer, and the output step (SiLU, or added into
   the residual, the feed-forwards' at half weight). No bias, like the encoder's layers.
 - The position projection runs only above 251 frames (20 s); shorter utterances read the table
@@ -205,7 +205,7 @@ instead of a corpus run.
 
 ## Tests
 
-`tests/ParakeetRuntime.Net.Tests/KernelsTests.cs`:
+`tests/ParakeetRuntime.Net.Tests/Transcription/Cpu/KernelsTests.cs`:
 
 - Quantizing is checked against the ggml formula on both the AVX2 path and the 128-bit path. The
   first block has amax 127 (scale 1), so its halves land exactly on .5 and test the rounding.

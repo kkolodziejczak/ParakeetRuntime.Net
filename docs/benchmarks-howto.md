@@ -88,7 +88,7 @@ parakeet-runtime --session-memory <clip.wav> [--device cpu|gpu] [--sessions 3] [
 | Option | Meaning |
 | --- | --- |
 | `--session-memory` | The 16 kHz mono clip each session transcribes. |
-| `--device` | `gpu` (the default) loads the engine as `SpeechEngine.LoadAsync` does, with the engine's own choice of device; `cpu` loads it with the GPU turned off. |
+| `--device` | `gpu` (the default) loads the engine as `SpeechModel.LoadAsync` does, with the engine's own choice of device; `cpu` loads it with the GPU turned off. |
 | `--sessions` | How many sessions to run one after another. |
 | `--idle-seconds` | How long to watch memory after each session. |
 
