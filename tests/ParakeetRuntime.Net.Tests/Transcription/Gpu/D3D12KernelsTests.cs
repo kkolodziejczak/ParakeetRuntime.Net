@@ -193,7 +193,7 @@ public sealed unsafe class D3D12KernelsTests
 
                 for (var i = 0; i < plain.Length; i++)
                 {
-                    Assert.Equal(Kernels.Silu(plain[i]), silu[i], tolerance: 1e-4f * Math.Max(1f, Math.Abs(plain[i])));
+                    Assert.Equal(ScalarActivation.Silu(plain[i]), silu[i], tolerance: 1e-4f * Math.Max(1f, Math.Abs(plain[i])));
                     Assert.Equal(residual[i] + plain[i], addRes[i], tolerance: 1e-4f * Math.Max(1f, Math.Abs(residual[i] + plain[i])));
                     Assert.Equal(residual[i] + 0.5f * plain[i], addHalf[i], tolerance: 1e-4f * Math.Max(1f, Math.Abs(residual[i] + 0.5f * plain[i])));
                 }
@@ -211,7 +211,7 @@ public sealed unsafe class D3D12KernelsTests
         var x = Rand(T * D);
         var g = Rand(D);
         var b = Rand(D);
-        var expectedLn = Kernels.LayerNorm(x, T, D, g, b);
+        var expectedLn = LayerNorm.Apply(x, T, D, g, b);
 
         var qkv = Rand(T * 3 * D);
         var posP = Rand((2 * T - 1) * D);
@@ -252,7 +252,7 @@ public sealed unsafe class D3D12KernelsTests
         var expectedGlu = new float[T * D];
         for (int t = 0; t < T; t++)
             for (int ch = 0; ch < D; ch++)
-                expectedGlu[t * D + ch] = pw1[t * 2 * D + ch] * Kernels.Sigmoid(pw1[t * 2 * D + D + ch]);
+                expectedGlu[t * D + ch] = pw1[t * 2 * D + ch] * ScalarActivation.Sigmoid(pw1[t * 2 * D + D + ch]);
 
         var dw = Rand(D * kernel);
         var bnScale = Rand(D);
@@ -269,7 +269,7 @@ public sealed unsafe class D3D12KernelsTests
                     int ti = t + k - pad;
                     if (ti >= 0 && ti < T) s += expectedGlu[ti * D + ch] * dw[ch * kernel + k];
                 }
-                expectedDw[t * D + ch] = Kernels.Silu(s * bnScale[ch] + bnShift[ch]);
+                expectedDw[t * D + ch] = ScalarActivation.Silu(s * bnScale[ch] + bnShift[ch]);
             }
         }
 
@@ -464,10 +464,10 @@ public sealed unsafe class D3D12KernelsTests
         var expectedC = new float[h];
         for (int k = 0; k < h; k++)
         {
-            float ig = Kernels.Sigmoid(gi[k] + gh[k] + bias[k]);
-            float fg = Kernels.Sigmoid(gi[h + k] + gh[h + k] + bias[h + k]);
+            float ig = ScalarActivation.Sigmoid(gi[k] + gh[k] + bias[k]);
+            float fg = ScalarActivation.Sigmoid(gi[h + k] + gh[h + k] + bias[h + k]);
             float gg = MathF.Tanh(gi[2 * h + k] + gh[2 * h + k] + bias[2 * h + k]);
-            float og = Kernels.Sigmoid(gi[3 * h + k] + gh[3 * h + k] + bias[3 * h + k]);
+            float og = ScalarActivation.Sigmoid(gi[3 * h + k] + gh[3 * h + k] + bias[3 * h + k]);
             expectedC[k] = fg * cPrev[k] + ig * gg;
             expectedH[k] = og * MathF.Tanh(expectedC[k]);
         }
@@ -533,7 +533,7 @@ public sealed unsafe class D3D12KernelsTests
         var expectedH = new float[h];
         for (int k = 0; k < h; k++)
         {
-            float ig = Kernels.Sigmoid(bias[k]), fg = Kernels.Sigmoid(bias[h + k]), og = Kernels.Sigmoid(bias[3 * h + k]);
+            float ig = ScalarActivation.Sigmoid(bias[k]), fg = ScalarActivation.Sigmoid(bias[h + k]), og = ScalarActivation.Sigmoid(bias[3 * h + k]);
             float c = fg * cPrev[k] + ig * MathF.Tanh(bias[2 * h + k]);
             expectedH[k] = og * MathF.Tanh(c);
         }

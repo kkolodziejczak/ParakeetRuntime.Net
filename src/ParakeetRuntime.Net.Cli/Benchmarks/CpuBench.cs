@@ -31,15 +31,15 @@ internal static class CpuBench
         if (Value("--affinity") is { } mask)
             Process.GetCurrentProcess().ProcessorAffinity = (nint)long.Parse(mask.Replace("0x", "", StringComparison.OrdinalIgnoreCase), NumberStyles.HexNumber);
         if (Value("--threads") is { } threads)
-            Kernels.OverrideThreadBudgetForBenchmark(int.Parse(threads, CultureInfo.InvariantCulture));
-        var path = Kernels.BestPath;
-        if (Value("--int8-path") is { } name && (!Enum.TryParse(name, out path) || !Kernels.Supports(path)))
+            KernelThreads.OverrideBudgetForBenchmark(int.Parse(threads, CultureInfo.InvariantCulture));
+        var path = CpuInstructions.BestInt8Path;
+        if (Value("--int8-path") is { } name && (!Enum.TryParse(name, out path) || !CpuInstructions.Supports(path)))
         {
-            Console.Error.WriteLine($"--int8-path is one this CPU has: {string.Join(", ", Enum.GetValues<Int8Path>().Where(Kernels.Supports))}.");
+            Console.Error.WriteLine($"--int8-path is one this CPU has: {string.Join(", ", Enum.GetValues<Int8Path>().Where(CpuInstructions.Supports))}.");
             return 2;
         }
         var frameCounts = (Value("--frames") ?? "250,1500").Split(',').Select(int.Parse).ToArray();
-        Console.WriteLine($"CPU kernels, {path}, {Kernels.ThreadCount} threads, affinity 0x{Process.GetCurrentProcess().ProcessorAffinity:X}, best of {Runs}");
+        Console.WriteLine($"CPU kernels, {path}, {KernelThreads.Count} threads, affinity 0x{Process.GetCurrentProcess().ProcessorAffinity:X}, best of {Runs}");
 
         var random = new Random(1);
         var weights = LayerShapes.Select(shape => RandomWeights(random, shape.N, shape.K, path)).ToArray();
@@ -59,11 +59,11 @@ internal static class CpuBench
                 var ms = Best(() =>
                 {
                     if (residual)
-                        Kernels.LinearAdd(x, rows, w, shape.Output == Output.AddHalfToResidual ? 0.5f : 1f, y);
+                        Q8Linear.AddScaled(x, rows, w, shape.Output == Output.AddHalfToResidual ? 0.5f : 1f, y);
                     else
-                        y = Kernels.Linear(x, rows, w, shape.Output == Output.Silu ? Activation.Silu : Activation.None);
+                        y = Q8Linear.Apply(x, rows, w, shape.Output == Output.Silu ? Activation.Silu : Activation.None);
                 });
-                var quantizeMs = Best(() => Kernels.Quantize(x, rows, shape.K));
+                var quantizeMs = Best(() => ActivationQuantizer.Quantize(x, rows, shape.K));
                 total += ms * shape.TimesPerLayer;
                 Console.WriteLine($"  T={frames,5}  {shape.Name,-10} {rows,5} x {shape.K,4} x {shape.N,4}  {ms * shape.TimesPerLayer,8:0.00} ms (quantizing {quantizeMs * shape.TimesPerLayer:0.00})  {Checksum(y)}");
             }
@@ -73,7 +73,7 @@ internal static class CpuBench
                 int positionsRows = 2 * frames - 1, stride = positionsRows + 4 * Vector<float>.Count;
                 var positions = RandomFloats(inputs, D * stride, 1f);
                 var ctx = new float[frames * D];
-                var ms = Best(() => Kernels.RelativeAttention(qkv, frames, D, Heads, u, v, positions, stride, 0, ctx));
+                var ms = Best(() => RelativeAttention.Apply(qkv, frames, D, Heads, u, v, positions, stride, 0, ctx));
                 total += ms;
                 Console.WriteLine($"  T={frames,5}  {"attention",-10} {frames,5} frames, {Heads} heads       {ms,8:0.00} ms  {Checksum(ctx)}");
             }
@@ -105,7 +105,7 @@ internal static class CpuBench
             m.Q[i] = (sbyte)random.Next(-127, 128);
         for (var i = 0; i < m.D.Length; i++)
             m.D[i] = (float)(Half)(random.NextDouble() / 50);
-        return Kernels.Pack(m, null, path);
+        return Q8Weights.Pack(m, null, path);
     }
 
     private static float[] RandomFloats(Random random, int count, float scale)

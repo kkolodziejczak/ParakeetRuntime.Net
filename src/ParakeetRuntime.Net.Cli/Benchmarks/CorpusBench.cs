@@ -33,7 +33,7 @@ internal static class CorpusBench
         if (Value("--affinity") is { } mask)
             Process.GetCurrentProcess().ProcessorAffinity = (nint)long.Parse(mask.Replace("0x", "", StringComparison.OrdinalIgnoreCase), NumberStyles.HexNumber);
         if (Value("--threads") is { } threads)
-            Kernels.OverrideThreadBudgetForBenchmark(int.Parse(threads));
+            KernelThreads.OverrideBudgetForBenchmark(int.Parse(threads));
         var corpus = Value("--corpus") ?? throw new ArgumentException("Missing path after --corpus.");
         var reference = Value("--reference") is { } r ? Tsv.Read(r, key: 1, value: 2) : null;
         var compare = Value("--compare") is { } c ? Tsv.Read(c, key: 0, value: 1) : null;
@@ -64,7 +64,7 @@ internal static class CorpusBench
         var load = Stopwatch.StartNew();
         await using IBenchEngine engine = Value("--nemo") is { } nemo
             ? await NemoEngine.StartAsync(nemo, modelPath, device, Process.GetCurrentProcess().ProcessorAffinity)
-            : LocalEngine.Load(modelPath, device, Value("--int8-path") is { } path ? Enum.Parse<Int8Path>(path) : Kernels.BestPath, cut, timeGpuOperations);
+            : LocalEngine.Load(modelPath, device, Value("--int8-path") is { } path ? Enum.Parse<Int8Path>(path) : CpuInstructions.BestInt8Path, cut, timeGpuOperations);
         load.Stop();
         var gpuMemory = new GpuMemory(engine.ProcessId);
         gpuMemory.Sample();
@@ -213,7 +213,7 @@ internal static class CorpusBench
 
         public string Name => model.IsUsingGpu
             ? $"ParakeetRuntime.Net {model.BackendName}"
-            : $"ParakeetRuntime.Net CPU, int8 path {int8Path} (AVX2 {Avx2.IsSupported}, AVX-VNNI {AvxVnni.IsSupported}, AVX-VNNI-INT8 {AvxVnniInt8.IsSupported}), {Kernels.ThreadCount} threads, {Environment.ProcessorCount} processors";
+            : $"ParakeetRuntime.Net CPU, int8 path {int8Path} (AVX2 {Avx2.IsSupported}, AVX-VNNI {AvxVnni.IsSupported}, AVX-VNNI-INT8 {AvxVnniInt8.IsSupported}), {KernelThreads.Count} threads, {Environment.ProcessorCount} processors";
 
         public int ProcessId => Environment.ProcessId;
 
