@@ -39,9 +39,7 @@ internal sealed class ParakeetModel : IUtteranceRecognizer
         positionTableRows = gpu?.PeRows ?? cpu!.PositionRows;
     }
 
-    ParakeetGpu? TryCreateGpu(Gguf g, string? adapterNameFilter) => ParakeetGpu.TryCreate(
-        g, mel, shape.Layers, shape.Width, shape.Heads, shape.FeedForward, shape.ConvolutionKernel, shape.SubsamplingChannels,
-        shape.PredictionHidden, shape.PredictionLayers, shape.Vocabulary, shape.Blank, shape.MaxSymbolsPerStep, shape.Durations, adapterNameFilter);
+    ParakeetGpu? TryCreateGpu(Gguf g, string? adapterNameFilter) => ParakeetGpu.TryCreate(g, mel, shape, adapterNameFilter);
 
     CpuRecognizer LoadCpu(Gguf g) => new(g, modelPath, shape, int8Path, mel, vocabulary);
 
