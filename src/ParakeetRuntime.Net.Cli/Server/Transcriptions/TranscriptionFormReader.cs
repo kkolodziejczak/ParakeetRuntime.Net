@@ -1,0 +1,97 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Net.Http.Headers;
+
+namespace ParakeetRuntime.Net.Cli.Server.Transcriptions;
+
+internal sealed class TranscriptionFormReader(UploadLimits limits, CancellationToken aborted)
+{
+    private const int LongestFieldValue = 64;
+    private readonly MemoryStream wav = new();
+    private int files;
+    private string? format = "json";
+
+    public async Task<TranscriptionForm> ReadAsync(string boundary, Stream body)
+    {
+        try
+        {
+            await ReadWithinLimitsAsync(boundary, body);
+            var chosenFormat = ChosenFormat();
+            return new TranscriptionForm(OnlyWav(), chosenFormat);
+        }
+        catch
+        {
+            wav.Dispose();
+            throw;
+        }
+    }
+
+    private async Task ReadWithinLimitsAsync(string boundary, Stream body)
+    {
+        using var uploading = CancellationTokenSource.CreateLinkedTokenSource(aborted);
+        uploading.CancelAfter(limits.Deadline);
+        try
+        {
+            await ReadPartsAsync(new MultipartReader(boundary, body), uploading.Token);
+        }
+        catch (OperationCanceledException) when (!aborted.IsCancellationRequested)
+        {
+            throw new RefusedRequest(StatusCodes.Status408RequestTimeout, "upload-too-slow", $"The upload did not arrive within {limits.Deadline.TotalSeconds:0} seconds.");
+        }
+        catch (BadHttpRequestException tooLarge) when (tooLarge.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            throw new RefusedRequest(StatusCodes.Status413PayloadTooLarge, "too-large", $"Uploads are limited to {limits.ByteLimit:N0} bytes.");
+        }
+        catch (Exception malformed) when (IsMalformedBody(malformed))
+        {
+            throw new RefusedRequest(StatusCodes.Status400BadRequest, "bad-request", "The multipart body is malformed.");
+        }
+    }
+
+    private bool IsMalformedBody(Exception exception) =>
+        exception is IOException or InvalidDataException && !aborted.IsCancellationRequested;
+
+    private async Task ReadPartsAsync(MultipartReader reader, CancellationToken uploading)
+    {
+        while (await reader.ReadNextSectionAsync(uploading) is { } section)
+            await ReadPartAsync(section, uploading);
+    }
+
+    private async Task ReadPartAsync(MultipartSection section, CancellationToken uploading)
+    {
+        var name = PartName(section);
+        if (name == "file" && ++files == 1)
+            await section.Body.CopyToAsync(wav, uploading);
+        else if (name == "response_format")
+            format = await ShortValueAsync(section.Body, uploading);
+        else
+            await section.Body.DrainAsync(uploading);
+    }
+
+    private static string? PartName(MultipartSection section) =>
+        ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var disposition) ? HeaderUtilities.RemoveQuotes(disposition.Name).Value : null;
+
+    private static async Task<string?> ShortValueAsync(Stream body, CancellationToken uploading)
+    {
+        var buffer = new char[LongestFieldValue + 1];
+        using var reader = new StreamReader(body, leaveOpen: true);
+        var read = await reader.ReadBlockAsync(buffer, uploading);
+        await body.DrainAsync(uploading);
+        return read > LongestFieldValue ? null : new string(buffer, 0, read).Trim();
+    }
+
+    private ReplyFormat ChosenFormat() => format switch
+    {
+        "json" => ReplyFormat.Json,
+        "text" => ReplyFormat.Text,
+        _ => throw new RefusedRequest(StatusCodes.Status400BadRequest, "bad-format", "response_format is json or text.")
+    };
+
+    private MemoryStream OnlyWav()
+    {
+        if (files != 1)
+            throw new RefusedRequest(StatusCodes.Status400BadRequest, files == 0 ? "no-file" : "two-files", "Send exactly one 'file' part holding a WAV.");
+        wav.Position = 0;
+        return wav;
+    }
+}
