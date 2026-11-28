@@ -32,7 +32,7 @@ public sealed class SpeechEngineThreadingTests
         Assert.Equal("CPU", engine.Backend);
     }
 
-    private static void StartTranscribingFrom(SynchronizationContext uiThread, SpeechEngine engine)
+    private static void StartTranscribingFrom(SynchronizationContext uiThread, ISpeechEngine engine)
     {
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(uiThread);

@@ -5,9 +5,8 @@ namespace ParakeetRuntime.Net.Cli.Server.Models;
 
 internal sealed record ServerSettings(
     int Port,
-    SpeechModel Model,
-    Func<CancellationToken, Task<SpeechEngine>> LoadEngine,
-    Func<IProgress<double>, CancellationToken, Task> InstallModel)
+    ISpeechModel Model,
+    SpeechEngineOptions Engine)
 {
     public long UploadByteLimit { get; init; } = 256L * 1024 * 1024;
 

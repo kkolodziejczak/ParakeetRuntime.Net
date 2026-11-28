@@ -1,5 +1,6 @@
 using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 using ParakeetRuntime.Net.Transcription.Gpu.Weights;
+
 namespace ParakeetRuntime.Net.Transcription.Gpu.Encoder;
 
 internal sealed class GpuConformerLayers(D3D12Device gpu, GpuEncoderKernels kernels, GpuQ8Gemm gemm, ProjectedPositions projectedPositions, ulong positionsOffset, int positionRows, int width, GpuConformerLayerWeights[] layers)

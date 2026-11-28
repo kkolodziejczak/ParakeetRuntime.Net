@@ -1,4 +1,5 @@
 using System.Numerics;
+using ParakeetRuntime.Net.Tests.Conditions;
 using ParakeetRuntime.Net.Transcription.Cpu.Kernels;
 using ParakeetRuntime.Net.Transcription.Cpu;
 using ParakeetRuntime.Net.Transcription.ModelFile;
@@ -355,11 +356,3 @@ public sealed class KernelsTests
     }
 }
 
-internal sealed class FmaFactAttribute : FactAttribute
-{
-    public FmaFactAttribute()
-    {
-        if (Vector<float>.Count != 8 || !System.Runtime.Intrinsics.X86.Fma.IsSupported)
-            Skip = "The pinned bits are for 256-bit vectors with FMA.";
-    }
-}

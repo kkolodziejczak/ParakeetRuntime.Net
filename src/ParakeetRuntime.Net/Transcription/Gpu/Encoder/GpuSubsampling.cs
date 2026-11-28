@@ -1,5 +1,6 @@
 using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 using ParakeetRuntime.Net.Transcription.Gpu.Weights;
+
 namespace ParakeetRuntime.Net.Transcription.Gpu.Encoder;
 
 internal sealed class GpuSubsampling(D3D12Device gpu, GpuPipelines pipelines, GpuBuffer floats, GpuSubsamplingWeights weights, int channels, GpuQ8Gemm gemm)

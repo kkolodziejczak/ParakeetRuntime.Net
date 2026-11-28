@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>ParakeetRuntime.Net.Testing</PackageId>
+    <Description>Fakes of ParakeetRuntime.Net's speech model, speech engine and microphone, for testing apps that transcribe speech without loading the model or recording sound.</Description>
+    <PackageTags>parakeet;speech-recognition;speech-to-text;testing;fakes</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/kkolodziejczak/ParakeetRuntime.Net</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ParakeetRuntime.Net\ParakeetRuntime.Net.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <!-- The fakes call ParakeetRuntime.Net's internals (InternalsVisibleTo), so the package depends on exactly the version it was built with. -->
+  <Target Name="DependOnExactlyThisLibraryVersion" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ExactLibraryVersion Include="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(_ProjectReferencesWithVersions.ProjectVersion)]" />
+      <_ProjectReferencesWithVersions Remove="@(_ProjectReferencesWithVersions)" />
+      <_ProjectReferencesWithVersions Include="@(_ExactLibraryVersion)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

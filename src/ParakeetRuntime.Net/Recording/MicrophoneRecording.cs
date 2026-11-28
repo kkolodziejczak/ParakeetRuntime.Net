@@ -1,10 +1,11 @@
 using ParakeetRuntime.Net.AudioConversion;
+
 namespace ParakeetRuntime.Net.Recording;
 
 /// <summary>
 /// A recording from <see cref="Microphone.StartRecording"/>, kept in memory as 16 kHz mono samples.
 /// </summary>
-public sealed class MicrophoneRecording : IDisposable
+public sealed class MicrophoneRecording : IMicrophoneRecording
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(20);
 

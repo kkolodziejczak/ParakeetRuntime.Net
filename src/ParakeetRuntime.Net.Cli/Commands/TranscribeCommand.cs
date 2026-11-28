@@ -5,14 +5,14 @@ namespace ParakeetRuntime.Net.Cli.Commands;
 
 internal static class TranscribeCommand
 {
-    public static async Task<int> RunAsync(string path, SpeechEngineOptions options, SpeechModel model, TextWriter output, TextWriter errors, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(string path, SpeechEngineOptions options, ISpeechModel model, TextWriter output, TextWriter errors, CancellationToken cancellationToken)
     {
         if (!model.IsInstalled)
             return ModelNotInstalled.Explain(model, errors);
         try
         {
             using var wav = File.OpenRead(path);
-            using var engine = await SpeechEngine.LoadAsync(model, options, cancellationToken);
+            using var engine = await model.LoadAsync(options, cancellationToken);
             errors.WriteLine($"Transcribing {Path.GetFileName(path)} on {engine.Backend}.");
             output.WriteLine(await engine.TranscribeWavAsync(wav, cancellationToken));
             return ExitCodes.Done;

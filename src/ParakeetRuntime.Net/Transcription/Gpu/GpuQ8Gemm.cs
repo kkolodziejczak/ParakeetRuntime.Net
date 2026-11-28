@@ -1,5 +1,6 @@
 using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
 using ParakeetRuntime.Net.Transcription.Gpu.Weights;
+
 namespace ParakeetRuntime.Net.Transcription.Gpu;
 
 internal sealed class GpuQ8Gemm(D3D12Device gpu, GpuPipelines pipelines, GpuWeights weights)

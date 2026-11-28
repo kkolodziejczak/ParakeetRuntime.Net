@@ -6,14 +6,14 @@ namespace ParakeetRuntime.Net.Cli.Commands;
 
 internal static class RecordCommand
 {
-    public static async Task<int> RunAsync(SpeechEngineOptions options, SpeechModel model, TextReader input, TextWriter output, TextWriter errors, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(SpeechEngineOptions options, ISpeechModel model, IMicrophone microphone, TextReader input, TextWriter output, TextWriter errors, CancellationToken cancellationToken)
     {
         if (!model.IsInstalled)
             return ModelNotInstalled.Explain(model, errors);
         try
         {
-            using var recording = Microphone.StartRecording();
-            var loading = SpeechEngine.LoadAsync(model, options, cancellationToken);
+            using var recording = microphone.StartRecording();
+            var loading = model.LoadAsync(options, cancellationToken);
             var samples = await RecordUntilEnterAsync(recording, loading, input, errors, cancellationToken);
             using var engine = await loading;
             errors.WriteLine($"Transcribing {samples.Length / 16_000.0:0.0} s on {engine.Backend}.");
@@ -27,7 +27,7 @@ internal static class RecordCommand
         }
     }
 
-    private static async Task<float[]> RecordUntilEnterAsync(MicrophoneRecording recording, Task<SpeechEngine> loading, TextReader input, TextWriter errors, CancellationToken cancellationToken)
+    private static async Task<float[]> RecordUntilEnterAsync(IMicrophoneRecording recording, Task<ISpeechEngine> loading, TextReader input, TextWriter errors, CancellationToken cancellationToken)
     {
         try
         {

@@ -1,0 +1,150 @@
+using ParakeetRuntime.Net.AudioConversion;
+using ParakeetRuntime.Net.Transcription;
+
+namespace ParakeetRuntime.Net.Testing;
+
+/// <summary>
+/// An <see cref="ISpeechEngine"/> that answers with scripted text instead of running the model. WAV files and
+/// streams are still read by the real engine's reader, so a file the real engine refuses fails here the same way.
+/// </summary>
+/// <example>
+/// <code>
+/// using var engine = new FakeSpeechEngine(new Dictionary&lt;string, string&gt; { ["hello.wav"] = "Hello there." });
+/// var text = await engine.TranscribeWavAsync(@"audio\hello.wav");
+/// </code>
+/// </example>
+public sealed class FakeSpeechEngine : ISpeechEngine
+{
+    private readonly ScriptedTranscripts transcripts;
+    private readonly Lock gate = new();
+    private readonly List<TranscriptionRequest> requests = [];
+    private readonly RequestCountWaiters waiters = new();
+    private TaskCompletionSource released = ReleasedGate();
+    private bool disposed;
+
+    /// <summary>
+    /// Creates an engine that answers from a dictionary of WAV files and their text.
+    /// </summary>
+    /// <param name="transcripts">The text per WAV file. A key that is only a file name, such as "hello.wav", matches a file of that name in any folder; a key with a folder matches that full path. Audio not in it gets <see cref="Otherwise"/>.</param>
+    public FakeSpeechEngine(IReadOnlyDictionary<string, string>? transcripts = null) => this.transcripts = new ScriptedTranscripts(transcripts);
+
+    private static TaskCompletionSource ReleasedGate()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        gate.SetResult();
+        return gate;
+    }
+
+    /// <summary>The text for samples, for streams that are not files, and for files not in the dictionary. Empty by default.</summary>
+    public string Otherwise { get; set; } = string.Empty;
+
+    /// <inheritdoc />
+    public string Backend { get; init; } = "Fake (CPU)";
+
+    /// <inheritdoc />
+    public bool IsUsingGpu { get; init; }
+
+    /// <summary>When set, every transcription fails with this exception, after it is recorded in <see cref="Requests"/>.</summary>
+    public Exception? TranscribeFailure { get; set; }
+
+    /// <summary>The transcriptions asked for so far, oldest first.</summary>
+    public IReadOnlyList<TranscriptionRequest> Requests
+    {
+        get
+        {
+            lock (gate)
+                return [.. requests];
+        }
+    }
+
+    /// <summary>Whether <see cref="Dispose"/> has been called.</summary>
+    public bool IsDisposed
+    {
+        get
+        {
+            lock (gate)
+                return disposed;
+        }
+    }
+
+    /// <summary>
+    /// Makes later transcriptions wait, after they are recorded in <see cref="Requests"/>, until
+    /// <see cref="ReleaseTranscriptions"/>; for testing what an app does while it waits for text.
+    /// </summary>
+    public void HoldTranscriptions()
+    {
+        lock (gate)
+            if (released.Task.IsCompleted)
+                released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>Lets every held transcription, and every later one, finish.</summary>
+    public void ReleaseTranscriptions()
+    {
+        lock (gate)
+            released.TrySetResult();
+    }
+
+    /// <summary>
+    /// Waits until at least <paramref name="count"/> transcriptions have been asked for.
+    /// </summary>
+    /// <param name="count">How many requests to wait for.</param>
+    /// <param name="cancellationToken">Stops the wait.</param>
+    public Task WaitForRequestsAsync(int count = 1, CancellationToken cancellationToken = default)
+    {
+        lock (gate)
+            return waiters.WhenReached(count, requests.Count).WaitAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<string> TranscribeAsync(float[] samples16KhzMono, CancellationToken cancellationToken = default) =>
+        AnswerAsync(() => new TranscriptionRequest(null, samples16KhzMono), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<string> TranscribeWavAsync(string path, CancellationToken cancellationToken = default) =>
+        AnswerAsync(() => new TranscriptionRequest(path, ReadWav(path)), cancellationToken);
+
+    private static float[] ReadWav(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return WavAudio.Read16KhzMono(file, WavAudio.LongestAudio);
+    }
+
+    /// <inheritdoc />
+    public Task<string> TranscribeWavAsync(Stream wav, CancellationToken cancellationToken = default) =>
+        AnswerAsync(() => new TranscriptionRequest((wav as FileStream)?.Name, WavAudio.Read16KhzMono(wav, WavAudio.LongestAudio)), cancellationToken);
+
+    private async Task<string> AnswerAsync(Func<TranscriptionRequest> read, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var request = read();
+        await Record(request).WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (TranscribeFailure is { } failure)
+            throw failure;
+        return transcripts.For(request.WavPath) ?? Otherwise;
+    }
+
+    private Task Record(TranscriptionRequest request)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            requests.Add(request);
+            waiters.Reached(requests.Count);
+            return released.Task;
+        }
+    }
+
+    /// <summary>
+    /// Marks the engine disposed and releases held transcriptions; later transcriptions throw
+    /// <see cref="ObjectDisposedException"/>, as the real engine's do.
+    /// </summary>
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            disposed = true;
+            released.TrySetResult();
+        }
+    }
+}

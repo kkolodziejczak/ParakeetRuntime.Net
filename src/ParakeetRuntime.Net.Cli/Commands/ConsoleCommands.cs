@@ -1,4 +1,5 @@
 using ParakeetRuntime.Net.Models;
+using ParakeetRuntime.Net.Recording;
 using ParakeetRuntime.Net.Transcription;
 
 namespace ParakeetRuntime.Net.Cli.Commands;
@@ -11,7 +12,7 @@ internal static class ConsoleCommands
 
     public static bool IsUserCommand(string[] args) => args is [] or ["transcribe" or "record" or "download" or "serve" or "--help" or "-h" or "/?", ..];
 
-    public static async Task<int> RunAsync(string[] args, SpeechModel model, TextReader input, TextWriter output, TextWriter errors,
+    public static async Task<int> RunAsync(string[] args, ISpeechModel model, IMicrophone microphone, TextReader input, TextWriter output, TextWriter errors,
         Action<string> openPage, CancellationToken cancellationToken)
     {
         try
@@ -23,7 +24,7 @@ internal static class ConsoleCommands
                 ["transcribe", var path, .. var rest] when IsPath(path) && DeviceOption(rest) is { } options =>
                     await TranscribeCommand.RunAsync(path, options, model, output, errors, cancellationToken),
                 ["record", .. var rest] when DeviceOption(rest) is { } options =>
-                    await RecordCommand.RunAsync(options, model, input, output, errors, cancellationToken),
+                    await RecordCommand.RunAsync(options, model, microphone, input, output, errors, cancellationToken),
                 ["download"] => await DownloadCommand.RunAsync(from: null, model, errors, cancellationToken),
                 ["download", "--from", var from] when IsPath(from) => await DownloadCommand.RunAsync(from, model, errors, cancellationToken),
                 ["serve", .. var rest] when ServeOptions(rest.Where(arg => arg != NoBrowser).ToArray()) is var (port, options) =>

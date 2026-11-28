@@ -1,38 +1,12 @@
 using ParakeetRuntime.Net.Cli.Commands;
 using ParakeetRuntime.Net.Models;
+using ParakeetRuntime.Net.Testing;
 using ParakeetRuntime.Net.Tests.AudioConversion;
-using ParakeetRuntime.Net.Tests.Recording;
-using ParakeetRuntime.Net.Tests.Transcription;
+using ParakeetRuntime.Net.Tests.Conditions;
 using ParakeetRuntime.Net.Transcription;
 
 namespace ParakeetRuntime.Net.Tests.Cli.Commands;
 
-internal sealed class InstalledModelAndMicrophoneFactAttribute : FactAttribute
-{
-    public InstalledModelAndMicrophoneFactAttribute()
-    {
-        if (!SpeechModel.Default().IsInstalled)
-            Skip = "The speech model is not installed on this machine.";
-        else if (new MicrophoneFactAttribute().Skip is { } noMicrophone)
-            Skip = noMicrophone;
-    }
-}
-
-internal sealed class DefaultPortFreeFactAttribute : FactAttribute
-{
-    public DefaultPortFreeFactAttribute()
-    {
-        try
-        {
-            using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 5092);
-            probe.Start();
-        }
-        catch (System.Net.Sockets.SocketException)
-        {
-            Skip = "Port 5092 is in use on this machine.";
-        }
-    }
-}
 
 public sealed class ConsoleCommandsTests : IDisposable
 {
@@ -40,6 +14,7 @@ public sealed class ConsoleCommandsTests : IDisposable
     private readonly StringWriter output = new();
     private readonly StringWriter errors = new();
     private readonly List<string> openedPages = [];
+    private readonly FakeMicrophone microphone = new(recorded: new float[16_000]);
 
     public ConsoleCommandsTests() => Directory.CreateDirectory(folder);
 
@@ -47,8 +22,8 @@ public sealed class ConsoleCommandsTests : IDisposable
 
     private SpeechModel MissingModel => new(Path.Combine(folder, "models"), SpeechModel.Parakeet);
 
-    private Task<int> Run(SpeechModel model, string input, params string[] args) =>
-        ConsoleCommands.RunAsync(args, model, new StringReader(input), output, errors, openedPages.Add, CancellationToken.None);
+    private Task<int> Run(ISpeechModel model, string input, params string[] args) =>
+        ConsoleCommands.RunAsync(args, model, microphone, new StringReader(input), output, errors, openedPages.Add, CancellationToken.None);
 
     [Fact]
     public async Task Help_lists_every_command_on_standard_output()
@@ -95,25 +70,25 @@ public sealed class ConsoleCommandsTests : IDisposable
         Assert.Empty(output.ToString());
     }
 
-    [InstalledModelFact]
+    [Fact]
     public async Task Transcribing_a_missing_file_names_it_and_exits_with_1()
     {
         var missing = Path.Combine(folder, "missing.wav");
 
-        var exit = await Run(SpeechModel.Default(), "", "transcribe", missing, "--device", "cpu");
+        var exit = await Run(new FakeSpeechModel(), "", "transcribe", missing, "--device", "cpu");
 
         Assert.Equal(1, exit);
         Assert.Contains("missing.wav", errors.ToString());
         Assert.Empty(output.ToString());
     }
 
-    [InstalledModelFact]
+    [Fact]
     public async Task Transcribing_a_file_that_is_not_WAV_says_so_and_exits_with_1()
     {
         var mp3 = Path.Combine(folder, "song.wav");
         await File.WriteAllBytesAsync(mp3, "ID3 an mp3 file"u8.ToArray());
 
-        var exit = await Run(SpeechModel.Default(), "", "transcribe", mp3, "--device", "cpu");
+        var exit = await Run(new FakeSpeechModel(), "", "transcribe", mp3, "--device", "cpu");
 
         Assert.Equal(1, exit);
         Assert.Contains("not a WAV file", errors.ToString());
@@ -125,7 +100,7 @@ public sealed class ConsoleCommandsTests : IDisposable
     {
         var wav = Path.Combine(folder, "tone.wav");
         await File.WriteAllBytesAsync(wav, ToneWav(seconds: 2));
-        using var engine = await SpeechEngine.LoadAsync(SpeechModel.Default(), new SpeechEngineOptions(UseGpu: false));
+        using var engine = await SpeechModel.Default().LoadAsync(new SpeechEngineOptions(UseGpu: false));
         var expected = await engine.TranscribeWavAsync(wav);
 
         var exit = await Run(SpeechModel.Default(), "", "transcribe", wav, "--device", "cpu");
@@ -134,10 +109,10 @@ public sealed class ConsoleCommandsTests : IDisposable
         Assert.Equal(expected + Environment.NewLine, output.ToString());
     }
 
-    [InstalledModelFact]
+    [Fact]
     public async Task Download_with_the_model_installed_says_so_and_downloads_nothing()
     {
-        var exit = await Run(SpeechModel.Default(), "", "download");
+        var exit = await Run(new FakeSpeechModel(), "", "download");
 
         Assert.Equal(0, exit);
         Assert.Contains("already installed", errors.ToString());
@@ -169,22 +144,25 @@ public sealed class ConsoleCommandsTests : IDisposable
         Assert.Contains(model.Path, errors.ToString());
     }
 
-    [InstalledModelAndMicrophoneFact]
+    [Fact]
     public async Task Record_records_until_Enter_and_prints_what_it_heard()
     {
-        var exit = await Run(SpeechModel.Default(), "\n", "record", "--device", "cpu");
+        var model = new FakeSpeechModel { Otherwise = "Hello there." };
+
+        var exit = await Run(model, "\n", "record", "--device", "cpu");
 
         Assert.Equal(0, exit);
         Assert.Contains("Press Enter", errors.ToString());
-        Assert.EndsWith(Environment.NewLine, output.ToString());
+        Assert.Equal("Hello there." + Environment.NewLine, output.ToString());
+        Assert.Equal(16_000, model.LoadedEngines.Single().Requests.Single().Samples16KhzMono.Length);
     }
 
-    [InstalledModelAndMicrophoneFact]
+    [Fact]
     public async Task Cancelling_record_while_it_waits_for_Enter_ends_it_at_once()
     {
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
 
-        var exit = await ConsoleCommands.RunAsync(["record", "--device", "cpu"], SpeechModel.Default(), new ReaderThatNeverAnswers(), output, errors, openedPages.Add, cancellation.Token)
+        var exit = await ConsoleCommands.RunAsync(["record", "--device", "cpu"], new FakeSpeechModel(), microphone, new ReaderThatNeverAnswers(), output, errors, openedPages.Add, cancellation.Token)
             .WaitAsync(TimeSpan.FromSeconds(15));
 
         Assert.Equal(1, exit);
@@ -242,7 +220,7 @@ public sealed class ConsoleCommandsTests : IDisposable
         taken.Start();
         var input = new ReaderThatAnswersWhenAsked();
 
-        var running = ConsoleCommands.RunAsync([], MissingModel, input, output, errors, openedPages.Add, CancellationToken.None);
+        var running = ConsoleCommands.RunAsync([], MissingModel, microphone, input, output, errors, openedPages.Add, CancellationToken.None);
         await input.Asked.WaitAsync(TimeSpan.FromSeconds(15));
         var stillOpen = !running.IsCompleted;
         input.Answer();
@@ -274,7 +252,7 @@ public sealed class ConsoleCommandsTests : IDisposable
     private async Task<(System.Net.HttpStatusCode Health, int Exit)> ServeUntilItAnswersAsync(int port, string[] args)
     {
         using var stop = new CancellationTokenSource();
-        var serving = ConsoleCommands.RunAsync(args, MissingModel, new StringReader(""), output, errors, openedPages.Add, stop.Token);
+        var serving = ConsoleCommands.RunAsync(args, MissingModel, microphone, new StringReader(""), output, errors, openedPages.Add, stop.Token);
         using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
         var health = await HealthWhenUpAsync(client);
         await stop.CancelAsync();

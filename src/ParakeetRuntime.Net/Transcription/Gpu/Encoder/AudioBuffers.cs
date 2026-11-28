@@ -1,4 +1,5 @@
 using ParakeetRuntime.Net.Transcription.Gpu.Direct3D;
+
 namespace ParakeetRuntime.Net.Transcription.Gpu.Encoder;
 
 internal sealed class AudioBuffers : IDisposable

@@ -1,0 +1,106 @@
+using ParakeetRuntime.Net.Models;
+using ParakeetRuntime.Net.Testing;
+using ParakeetRuntime.Net.Transcription;
+
+namespace ParakeetRuntime.Net.Tests.Testing;
+
+public sealed class FakeSpeechModelTests
+{
+    private sealed class CollectedProgress : IProgress<double>
+    {
+        public List<double> Values { get; } = [];
+
+        public void Report(double value) => Values.Add(value);
+    }
+
+    [Fact]
+    public async Task Installing_reports_progress_and_then_the_model_is_installed()
+    {
+        var model = new FakeSpeechModel { IsInstalled = false };
+        var progress = new CollectedProgress();
+
+        await model.EnsureInstalledAsync(progress);
+
+        Assert.Equal([0.5, 1.0], progress.Values);
+        Assert.True(model.IsInstalled);
+    }
+
+    [Fact]
+    public async Task An_installed_model_reports_a_single_1_like_the_real_one()
+    {
+        var model = new FakeSpeechModel();
+        var progress = new CollectedProgress();
+
+        await model.EnsureInstalledAsync(progress);
+
+        Assert.Equal([1.0], progress.Values);
+    }
+
+    [Fact]
+    public async Task Loading_a_model_that_is_not_installed_fails_with_the_real_models_message()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"parakeet-fake-{Guid.NewGuid():N}");
+        var real = new SpeechModel(folder, SpeechModel.Parakeet);
+        var fake = new FakeSpeechModel { IsInstalled = false, Folder = folder };
+
+        var realFailure = await Assert.ThrowsAsync<FileNotFoundException>(() => real.LoadAsync());
+        var fakeFailure = await Assert.ThrowsAsync<FileNotFoundException>(() => fake.LoadAsync());
+
+        Assert.Equal(realFailure.Message, fakeFailure.Message);
+    }
+
+    [Fact]
+    public async Task A_failed_install_leaves_the_model_uninstalled()
+    {
+        var model = new FakeSpeechModel { IsInstalled = false, InstallFailure = new HttpRequestException("No network.") };
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => model.EnsureInstalledAsync());
+
+        Assert.False(model.IsInstalled);
+    }
+
+    [Fact]
+    public async Task Installing_from_a_missing_file_is_FileNotFoundException()
+    {
+        var model = new FakeSpeechModel { IsInstalled = false };
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => model.InstallFromFileAsync(Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.gguf")));
+
+        Assert.False(model.IsInstalled);
+    }
+
+    [Fact]
+    public async Task A_loaded_engine_answers_from_the_models_dictionary_and_is_listed()
+    {
+        var model = new FakeSpeechModel(new Dictionary<string, string> { ["hello.wav"] = "Hello there." }) { Otherwise = "unknown" };
+
+        using var engine = await model.LoadAsync();
+
+        Assert.Equal("unknown", await engine.TranscribeAsync(new float[10]));
+        Assert.Same(engine, model.LoadedEngines.Single());
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task The_engine_runs_on_the_GPU_only_when_there_is_one_and_the_options_allow_it(bool hasGpu, bool useGpu, bool onGpu)
+    {
+        var model = new FakeSpeechModel { HasGpu = hasGpu };
+
+        using var engine = await model.LoadAsync(new SpeechEngineOptions(UseGpu: useGpu));
+
+        Assert.Equal(onGpu, engine.IsUsingGpu);
+        Assert.Equal(onGpu ? "Fake (GPU)" : "Fake (CPU)", engine.Backend);
+    }
+
+    [Fact]
+    public async Task A_load_failure_is_thrown_and_loads_nothing()
+    {
+        var model = new FakeSpeechModel { LoadFailure = new InvalidDataException("The model file is damaged.") };
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => model.LoadAsync());
+
+        Assert.Empty(model.LoadedEngines);
+    }
+}

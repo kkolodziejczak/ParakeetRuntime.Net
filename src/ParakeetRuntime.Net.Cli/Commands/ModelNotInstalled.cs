@@ -4,7 +4,7 @@ namespace ParakeetRuntime.Net.Cli.Commands;
 
 internal static class ModelNotInstalled
 {
-    public static int Explain(SpeechModel model, TextWriter errors)
+    public static int Explain(ISpeechModel model, TextWriter errors)
     {
         errors.WriteLine($"""
             The speech model is not installed. Install it first with:

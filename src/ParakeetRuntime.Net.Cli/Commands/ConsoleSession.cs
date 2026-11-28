@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using ParakeetRuntime.Net.Models;
+using ParakeetRuntime.Net.Recording;
 
 namespace ParakeetRuntime.Net.Cli.Commands;
 
@@ -19,7 +20,7 @@ internal static class ConsoleSession
         };
         try
         {
-            return await ConsoleCommands.RunAsync(args, SpeechModel.Default(), Console.In, Console.Out, Console.Error, OpenInBrowser, cancellation.Token);
+            return await ConsoleCommands.RunAsync(args, SpeechModel.Default(), new Microphone(), Console.In, Console.Out, Console.Error, OpenInBrowser, cancellation.Token);
         }
         finally
         {
