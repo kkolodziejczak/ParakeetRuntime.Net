@@ -16,6 +16,6 @@ public sealed class EncoderLengthTests
         for (int stride2 = 0; stride2 < 3; stride2++)
             subsampled = (subsampled - 1) / 2 + 1;
 
-        Assert.Equal(expectedFrames, ParakeetModel.EncoderFramesOfValidMelFrames(subsampled, melFrames - Mel.ZeroedLastFrames));
+        Assert.Equal(expectedFrames, EncoderFrames.OfValidMelFrames(subsampled, melFrames - Mel.ZeroedLastFrames));
     }
 }

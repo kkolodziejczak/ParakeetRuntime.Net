@@ -72,15 +72,21 @@ internal sealed class Gguf : IDisposable
         }
         for (long i = 0; i < tensorCount; i++)
         {
-            var name = ReadString(reader);
-            var dimensions = reader.ReadInt32();
-            if (dimensions is < 1 or > 4)
-                throw new InvalidDataException($"Tensor {name} has {dimensions} dimensions.");
-            var dims = new long[dimensions];
-            for (var d = 0; d < dimensions; d++)
-                dims[d] = reader.ReadInt64() is var size and > 0 and < int.MaxValue ? size : throw new InvalidDataException($"Tensor {name} has a bad shape.");
-            tensors[name] = new Tensor(name, dims, reader.ReadInt32(), reader.ReadInt64());
+            var tensor = ReadTensorInfo(reader);
+            tensors[tensor.Name] = tensor;
         }
+    }
+
+    private static Tensor ReadTensorInfo(BinaryReader reader)
+    {
+        var name = ReadString(reader);
+        var dimensions = reader.ReadInt32();
+        if (dimensions is < 1 or > 4)
+            throw new InvalidDataException($"Tensor {name} has {dimensions} dimensions.");
+        var dims = new long[dimensions];
+        for (var d = 0; d < dimensions; d++)
+            dims[d] = reader.ReadInt64() is var size and > 0 and < int.MaxValue ? size : throw new InvalidDataException($"Tensor {name} has a bad shape.");
+        return new Tensor(name, dims, reader.ReadInt32(), reader.ReadInt64());
     }
 
     private static long Count(BinaryReader reader, string what) =>
@@ -195,19 +201,28 @@ internal sealed class Gguf : IDisposable
                 ReadFully(MemoryMarshal.AsBytes(values.AsSpan()), dataStart + tensor.Offset);
                 break;
             case F16:
-                var halves = MemoryMarshal.Cast<byte, Half>(BytesInReusedBuffer(tensor, values.Length * 2L));
-                for (var i = 0; i < values.Length; i++)
-                    values[i] = (float)halves[i];
+                WidenHalves(tensor, values);
                 break;
             case Q8_0:
-                var q = Q8(name);
-                for (var i = 0; i < values.Length; i++)
-                    values[i] = q.Q[i] * q.D[i / Q8BlockValues];
+                Dequantize(Q8(name), values);
                 break;
             default:
                 throw new InvalidDataException($"Tensor {name} has type {tensor.Type}; expected F32, F16 or Q8_0.");
         }
         return values;
+    }
+
+    private void WidenHalves(Tensor tensor, float[] values)
+    {
+        var halves = MemoryMarshal.Cast<byte, Half>(BytesInReusedBuffer(tensor, values.Length * 2L));
+        for (var i = 0; i < values.Length; i++)
+            values[i] = (float)halves[i];
+    }
+
+    private static void Dequantize(Q8Matrix q, float[] values)
+    {
+        for (var i = 0; i < values.Length; i++)
+            values[i] = q.Q[i] * q.D[i / Q8BlockValues];
     }
 
     public Q8Matrix Q8(params string[] stackedNames)
@@ -268,13 +283,4 @@ internal sealed class Gguf : IDisposable
     }
 
     public void Dispose() => file.Dispose();
-}
-
-internal sealed class Q8Matrix(int rows, int k)
-{
-    public int Rows { get; } = rows;
-    public int K { get; } = k;
-    public int Blocks { get; } = k / Gguf.Q8BlockValues;
-    public sbyte[] Q { get; } = new sbyte[checked(rows * k)];
-    public float[] D { get; } = new float[checked(rows * (k / Gguf.Q8BlockValues))];
 }
