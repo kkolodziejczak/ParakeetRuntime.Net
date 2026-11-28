@@ -1,20 +1,21 @@
 # Microphone capture
 
-`Microphone.StartRecording()` records into memory and `MicrophoneRecording.Stop()` returns 16 kHz mono
-samples for `SpeechEngine.TranscribeAsync`, which cuts audio longer than 20 s (see
+`new Microphone().StartRecording()` records into memory and `IMicrophoneRecording.Stop()` returns 16 kHz
+mono samples for `ISpeechEngine.TranscribeAsync`, which cuts audio longer than 20 s (see
 [model-and-decoding.md](model-and-decoding.md#long-audio)). Nothing is written to disk. It is
 push-to-talk: one recording, then one transcription.
 
 ## How it works
 
-- WASAPI in shared mode, reached through raw COM vtable calls on `ole32.dll`, as the GPU path
+- WASAPI in shared mode, reached through raw COM vtable calls on `ole32.dll` (`WasapiInterop`), as the GPU path
   reaches Direct3D 12. There is no package dependency.
 - The client asks Windows for 32-bit float, 1 channel, 16,000 Hz, with
   `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY`, so Windows converts
   from the microphone's own format. The buffer holds 1 second.
 - Each recording has its own background thread, which initialises COM (multithreaded), opens the
-  device, and drains packets every 20 ms. All COM calls for a recording happen on that thread.
-  `Microphone.Devices()` runs on a short-lived thread of its own, so a caller's COM apartment
+  device (`WasapiCapture`, through `CaptureDevices.Open`), and drains packets every 20 ms. All COM
+  calls for a recording happen on that thread. `IMicrophone.Devices()` (`CaptureDevices.Active`) runs
+  on a short-lived thread of its own (`WasapiInterop.OnItsOwnComThread`), so a caller's COM apartment
   (for example a UI thread's STA) does not matter.
 - A packet flagged silent is kept as zeros.
 - `Level` is the RMS of the latest packet, at most 1. `IsRecording` turns false as soon as capture

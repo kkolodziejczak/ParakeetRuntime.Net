@@ -91,7 +91,7 @@ The `dw_striding` subsampling reduces the frame rate 8 times:
 
 The front end makes `n / hop + 1` frames for `n` samples, and the last one is zeroed
 (`Mel.ZeroedLastFrames`), so `n / hop` frames are valid. Like NeMo, the encoder runs on
-`ceil(valid / 8)` frames (`ParakeetModel.EncoderFramesOfValidMelFrames`, on the CPU and the GPU,
+`ceil(valid / 8)` frames (`EncoderFrames.OfValidMelFrames`, on the CPU and the GPU,
 and at least one, so audio shorter than one hop still gets a frame), not on all the frames the
 three stride-2 convolutions produce. The two differ by one when the valid count is a multiple of
 8, about one clip in eight; the extra frame is centred on the zeroed last mel frame, though its
@@ -187,7 +187,7 @@ Greedy decoding follows NeMo's `GreedyTDTInfer` (NeMo-Speech.cpp
 ### Text
 
 Tokens are SentencePiece pieces: `▁` becomes a space, and pieces of the form `<0xNN>` are raw
-UTF-8 bytes. The decoded text is trimmed, then punctuation spacing is fixed as in NeMo-Speech.cpp
+UTF-8 bytes. The decoded text (`Vocabulary.TextOf`) is trimmed, then punctuation spacing is fixed as in NeMo-Speech.cpp
 `src/asr/postproc/pipeline.cpp:81`: spaces before `. , ? ! ; : % ) ] } -` and after `( [ { -`
 are removed. The result keeps the punctuation and capitals the model writes.
 
@@ -196,14 +196,15 @@ are removed. The result keeps the punctuation and capitals the model writes.
 - `ParakeetModel` is not thread-safe. `SpeechEngine` runs one transcription at a time. Once a
   transcription starts it runs to the end, even when the caller cancels, because a cancelled wait
   would release the lock while the model still runs.
-- The CPU path reuses its buffers through two `EncoderScratch` instances the model owns, one for
-  the subsampling and one for the encoder layers, kept from one utterance to the next. Within an
+- The CPU path reuses its buffers through two `EncoderScratch` instances, one owned by
+  `Subsampling` and one by `ConformerEncoder`, kept from one utterance to the next. Within an
   utterance a slot holds the same buffer for every layer, so a rented buffer still holds whatever
   the previous layer left in it. The first rent of a slot in an utterance zero-fills the requested
   length, so every utterance starts exactly as it would with fresh arrays, padding included. A
   slot only grows, so a buffer can be longer than requested; code uses the lengths it was given,
   never `.Length`. After an utterance longer than the 20 s position table (more than 251 encoder
-  frames), and on `Dispose`, the model drops both scratches, so a long call doesn't pin its larger
+  frames, `PositionEncoding.TwentySecondsOfEncoderFrames`), `CpuRecognizer` drops both scratches,
+  and on `Dispose` the model drops the whole CPU pass with them, so a long call doesn't pin its larger
   buffers; a call that fails keeps them until the next long call or `Dispose`. A CPU transcription
   of 10 s allocates about 66 MB without the reuse and under 8 MB with it.
 - When the GPU fails with a lost device (a GPU timeout reset, a driver reset or running out of video
@@ -217,7 +218,7 @@ are removed. The result keeps the punctuation and capitals the model writes.
   time. The model also drops its own weight arrays when disposed: a caller that disposes in the
   continuation of an awaited transcription still holds the model on its stack (in the awaited call's
   state), and the collection would otherwise find the 780 MB of CPU weights still reachable.
-- `LoadAsync` also collects once at the end of the load. A GPU load leaves about 73 MB of float
+- `SpeechModel.LoadAsync` also collects once at the end of the load. A GPU load leaves about 73 MB of float
   tensors it read only to upload, and the GPU path allocates almost nothing afterwards, so no
   collection would ever free them; there the live heap is nearly empty and a compacting collection
   costs a few milliseconds. A CPU load gets the background collection instead, because compacting

@@ -7,7 +7,7 @@ inbox `d3dcompiler_47.dll`, for shader model 5.1 (`cs_5_1`) at optimization leve
 bytecode (see [gpu-path.md](gpu-path.md#pipelines-and-compilation)). The host refers to entry points by
 their string names, so an entry point must never be renamed. An entry point is a function with a
 `[numthreads(...)]` attribute directly before `void <name>(`, outside comments; the build finds them
-that way. The engine names the ones it uses in `ParakeetGpu.Pipelines` and `LargeGemmPipeline`.
+that way. The engine names the ones it uses in `GpuPipelines.Pipelines` and `GpuPipelines.LargeGemmPipeline`.
 
 ## Shared conventions
 
@@ -36,7 +36,7 @@ and steps that are not needed turn into no-ops by reading the decoder state.
 
 ### Decoder state
 
-`decState` is six `uint` values. The shaders address them by byte offset:
+The decoder state (`DecoderStateBuffers.State`) is six `uint` values. The shaders address them by byte offset:
 
 | Byte | Constant | Meaning |
 | --- | --- | --- |
@@ -45,13 +45,13 @@ and steps that are not needed turn into no-ops by reading the decoder state.
 | 8 | `DecStateTokenCountByte` | Number of tokens written to the token buffer (may exceed its capacity; only the first `maxTokens` are stored). |
 | 12 | `DecStateLastTokenByte` | Last emitted token id, or `NoToken` (`0xFFFFFFFF`) before the first one. |
 | 16 | `DecStateNeedPredictByte` | 1 when the prediction network (LSTM and joint prediction projection) must run before the joint output, else 0. |
-| 20 | `DecStateLstmSlotByte` | 0 or 1: which ping-pong slot of each `decH[i]` holds the current hidden state. |
+| 20 | `DecStateLstmSlotByte` | 0 or 1: which ping-pong slot of each `Hidden[i]` holds the current hidden state. |
 
 `InitDecStateMain` writes `[0, 0, 0, NoToken, 1, 0]`.
 
 ### Uniform early return before barriers
 
-Every gated shader reads `decState` from `StateIn`, which holds the same value for every thread,
+Every gated shader reads `State` from `StateIn`, which holds the same value for every thread,
 and returns before its first `GroupMemoryBarrierWithGroupSync`. Because the condition is uniform,
 either the whole group returns or none of it does, which keeps the barriers legal. Gating is
 always `t >= T` and, for the prediction network, `needPredict == 0`.
@@ -61,7 +61,7 @@ keeps every thread through the reduction barriers, and only acts when `t < T` (`
 
 ### Entry points
 
-- `InitDecStateMain` (1 thread): resets `decState`.
+- `InitDecStateMain` (1 thread): resets `State`.
 - `ZeroBufferMain` (256 threads): zeroes `P0` floats of `Out0`. Used to clear the LSTM state.
 - `LstmLayerCondMain`: one LSTM layer, fused: load the input (embedding row of the last token, or
   the previous layer's new hidden state), compute `W_ih x + W_hh h + b` for the four gates, and
@@ -70,11 +70,11 @@ keeps every thread through the reduction barriers, and only acts when `t < T` (`
     embedding table (`LstmInputIsEmbedding`), `P3`/`P4` = how many bytes after the `ih` weights
     and scales the `hh` ones start, relative to the `ih` views bound at `In1`/`In2`, not absolute
     offsets.
-  - `In0` = embedding `[vocab, H]` or the previous layer's `decH` (`2 * H` floats; the new
+  - `In0` = embedding `[vocab, H]` or the previous layer's `Hidden` (`2 * H` floats; the new
     hidden state is in that layer's destination slot), `In1` = Q8 weights, `In2` = scales,
-    `In3` = pre-summed `ihBias + hhBias` `[4 * H]`, `StateIn` = `decState`.
-  - `Out0` = this layer's `decH` (`2 * H` floats, two ping-pong slots), `Out1` = its cell state
-    `decC` (`H` floats, updated in place).
+    `In3` = pre-summed `ihBias + hhBias` `[4 * H]`, `StateIn` = `State`.
+  - `Out0` = this layer's `Hidden` (`2 * H` floats, two ping-pong slots), `Out1` = its cell state
+    `Cell` (`H` floats, updated in place).
   - Reads `h` from slot `lstmSlot` and writes the new `h` to slot `1 - lstmSlot`, so the two never
     overlap. With no previous token (`NoToken`) the embedding input is zero.
   - 128 threads: 32 gate rows (4 gates `i, f, g, o` × 8 hidden units) × 4 lanes along K. A group
@@ -98,7 +98,7 @@ keeps every thread through the reduction barriers, and only acts when `t < T` (`
   | 4 | `GemvJointOutFromEncoderPlusPred` | `t < T` | `max(0, In0[t * K + i] + In5[i])`: encoder projection at frame `t` plus prediction projection, then ReLU (joint output) |
 
 - `ArgMaxAndStepMain` (256 threads, one group): advances the decoder by one step.
-  - `In0` = logits `[vocab + numDur]`, `Out0` = `decState`, `Out1` = tokens `[maxTokens]`.
+  - `In0` = logits `[vocab + numDur]`, `Out0` = `State`, `Out1` = tokens `[maxTokens]`.
   - `P0 = vocab`, `P1 = blank`, `P2 = numDur`, `P3 = T`, `P4` = max symbols per frame,
     `P5 = maxTokens`, `P6`/`P7` = duration values packed one byte each: duration index `d` is
     byte `d & 3` of `P6` when `d < 4`, else of `P7` (so at most 8 durations).
@@ -221,8 +221,9 @@ same values a butterfly would compute inline, so the table changes no result.
 
 ## What the GPU tests pin
 
-`tests/ParakeetRuntime.Net.Tests/D3D12KernelsTests.cs` compares each shader with a CPU reference on
-every eligible hardware adapter, and skips when there is none.
+The tests in `tests/ParakeetRuntime.Net.Tests/Transcription/Gpu/` (`Q8GemmKernelTests`,
+`EncoderKernelTests`, `DecoderKernelTests`, `MelKernelTests`, `SubsamplingKernelTests`) compare each
+shader with a CPU reference on every eligible hardware adapter, and skip when there is none.
 
 - Q8 GEMM (`Q8GemmMain` with 64-row tiles, `Q8GemmSmallMain` with 32-row tiles): the cases cover
   M and N that are not multiples of 32 with exact-size buffers (455 × 131), and several 64-wide
