@@ -1,4 +1,4 @@
-This document explains how the Direct3D 12 path (`ParakeetGpu` and its stages in `src/ParakeetRuntime.Net/Transcription/Gpu/`, `D3D12Device`, `D3D12Native`, `Shaders/Q8Gemm.hlsl` and `GemmBench`) works and why it is built this way.
+This document explains how the Direct3D 12 path (`ParakeetGpu` and its stages in `src/ParakeetRuntime.Net/Transcription/Gpu/`, `D3D12Device`, `D3D12Native`, `Transcription/Gpu/Shaders/Q8Gemm.hlsl` and `GemmBench`) works and why it is built this way.
 
 # GPU path
 
