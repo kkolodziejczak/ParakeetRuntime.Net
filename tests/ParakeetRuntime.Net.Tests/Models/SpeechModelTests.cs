@@ -199,6 +199,88 @@ public sealed class SpeechModelTests
         Assert.False(model.IsInstalled);
     }
 
+    [Fact]
+    public async Task A_server_error_is_reported_as_one_and_installs_nothing()
+    {
+        var model = Model();
+        var http = new HttpClient(new FixedResponse(Weights, HttpStatusCode.NotFound));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => model.DownloadAsync(http, null, CancellationToken.None));
+
+        Assert.False(model.IsInstalled);
+    }
+
+    [Fact]
+    public async Task A_download_that_stops_sending_data_times_out_and_installs_nothing()
+    {
+        var model = new SpeechModel(Folder, Pinned, fs) { StallTimeout = TimeSpan.FromMilliseconds(100) };
+        var http = new HttpClient(new StreamResponse(new StreamThatNeverSends()));
+
+        var timeout = await Assert.ThrowsAsync<TimeoutException>(() => model.DownloadAsync(http, null, CancellationToken.None));
+
+        Assert.StartsWith("No data arrived for", timeout.Message);
+        Assert.False(model.IsInstalled);
+    }
+
+    [Fact]
+    public async Task Cancelling_while_waiting_for_data_is_a_cancel_and_not_a_timeout()
+    {
+        var model = Model();
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        var http = new HttpClient(new StreamResponse(new StreamThatNeverSends()));
+
+        var thrown = await Record.ExceptionAsync(() => model.DownloadAsync(http, null, cancel.Token));
+
+        Assert.IsAssignableFrom<OperationCanceledException>(thrown);
+    }
+
+    [Fact]
+    public async Task A_download_replaces_a_damaged_file_left_in_place()
+    {
+        var model = Model();
+        fs.AddFile(model.Path, new MockFileData(new byte[Weights.Length]));
+
+        await model.DownloadAsync(Serving(Weights), null, CancellationToken.None);
+
+        Assert.True(model.IsInstalled);
+        Assert.Equal(Weights, fs.File.ReadAllBytes(model.Path));
+    }
+
+    [Fact]
+    public async Task Checking_the_file_already_in_place_reads_it_once()
+    {
+        var model = Model();
+        fs.AddFile(model.Path, new MockFileData(Weights));
+        var progress = new List<double>();
+
+        await model.InstallFromFileAsync(model.Path, new InlineProgressInOrder(progress.Add), CancellationToken.None);
+
+        Assert.Equal([1.0], progress);
+    }
+
+    [Fact]
+    public async Task A_model_whose_record_another_process_holds_is_not_installed_for_now()
+    {
+        var model = Model();
+        await model.DownloadAsync(Serving(Weights), null, CancellationToken.None);
+
+        fs.GetFile(model.Path + ".verified").AllowedFileShare = FileShare.None;
+
+        Assert.False(model.IsInstalled);
+    }
+
+    private sealed class StreamThatNeverSends : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+
     private sealed class StreamResponse(Stream body) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
@@ -214,10 +296,10 @@ public sealed class SpeechModelTests
             base.ReadAsync(buffer, offset, count, CancellationToken.None);
     }
 
-    private sealed class FixedResponse(byte[] body) : HttpMessageHandler
+    private sealed class FixedResponse(byte[] body, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) });
+            Task.FromResult(new HttpResponseMessage(status) { Content = new ByteArrayContent(body) });
     }
 
     private sealed class NoNetwork : HttpMessageHandler

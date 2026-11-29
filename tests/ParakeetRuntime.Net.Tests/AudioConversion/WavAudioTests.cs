@@ -34,6 +34,16 @@ public sealed class WavAudioTests
     }
 
     [Fact]
+    public void Twenty_four_bit_samples_keep_every_bit_and_their_sign()
+    {
+        byte[] data = [0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0xFF, 0xFF, 0x7F, 0x00, 0x00, 0x80, 0xFF, 0xFF, 0xFF];
+
+        var audio = Read(Wav(Pcm, 24, 1, 16_000, data));
+
+        Assert.Equal([1 / 8388608f, 256 / 8388608f, 8388607 / 8388608f, -1f, -1 / 8388608f], audio);
+    }
+
+    [Fact]
     public void An_extensible_format_reads_like_the_plain_one()
     {
         var data = Constant(Pcm, 16, frames: 100, level: 0.25);
@@ -41,6 +51,25 @@ public sealed class WavAudioTests
         var audio = Read(Wav(Pcm, 16, 1, 16_000, data, extensible: true));
 
         Assert.Equal(Read(Wav(Pcm, 16, 1, 16_000, data)), audio);
+    }
+
+    [Fact]
+    public void An_extensible_format_of_another_kind_than_PCM_or_float_is_not_supported()
+    {
+        var wav = Wav(Pcm, 16, 1, 16_000, new byte[4], extensible: true);
+        wav[50] ^= 0xFF;
+
+        Rejected(wav, "extensible format is not supported");
+        Assert.Equal(WavProblem.Unsupported, ProblemOf(wav));
+    }
+
+    [Fact]
+    public void An_extensible_format_too_short_to_say_its_kind_is_not_supported()
+    {
+        var wav = Wav(Pcm, 16, 1, 16_000, new byte[4]);
+        BinaryPrimitives.WriteUInt16LittleEndian(wav.AsSpan(20), 0xFFFE);
+
+        Rejected(wav, "extensible format is not supported");
     }
 
     [Fact]
@@ -86,15 +115,32 @@ public sealed class WavAudioTests
         Assert.Equal(whole, trickled);
     }
 
-    [Fact]
-    public void Chunks_before_the_audio_are_skipped_on_a_stream_that_cannot_seek()
+    [Theory]
+    [InlineData(true, 3)]
+    [InlineData(false, 3)]
+    [InlineData(false, 100_001)]
+    public void Chunks_before_the_audio_are_skipped(bool seekable, int junkBytes)
     {
         var plain = Wav(Pcm, 16, 1, 16_000, PcmBytes16([100, 200]));
-        byte[] withJunk = [.. plain[..12], .. "JUNK"u8, 3, 0, 0, 0, 1, 2, 3, 0, .. plain[12..]];
+        var junkHeader = new byte[8];
+        "JUNK"u8.CopyTo(junkHeader);
+        BinaryPrimitives.WriteInt32LittleEndian(junkHeader.AsSpan(4), junkBytes);
+        byte[] withJunk = [.. plain[..12], .. junkHeader, .. new byte[junkBytes + junkBytes % 2], .. plain[12..]];
 
-        var audio = WavAudio.Read16KhzMono(new ForwardOnlyStream(withJunk), TenMinutes);
+        var audio = WavAudio.Read16KhzMono(seekable ? new MemoryStream(withJunk) : new ForwardOnlyStream(withJunk), TenMinutes);
 
         Assert.Equal(Read(plain), audio);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_file_whose_last_chunk_ends_exactly_at_its_end_has_no_audio_data(bool seekable)
+    {
+        var plain = Wav(Pcm, 16, 1, 16_000, PcmBytes16([1]));
+        byte[] wav = [.. plain[..12], .. "LIST"u8, 4, 0, 0, 0, 1, 2, 3, 4];
+
+        Rejected(seekable ? new MemoryStream(wav) : new ForwardOnlyStream(wav), "has no audio data");
     }
 
     [Fact]
@@ -104,6 +150,15 @@ public sealed class WavAudioTests
         BinaryPrimitives.WriteUInt32LittleEndian(wav.AsSpan(40), 0xFFFFFFFF);
 
         Assert.Equal(3, WavAudio.Read16KhzMono(new ForwardOnlyStream(wav), TenMinutes).Length);
+    }
+
+    [Fact]
+    public void A_data_chunk_of_unknown_length_at_another_rate_converts_all_of_its_audio()
+    {
+        var wav = Wav(IeeeFloat, 32, 1, 48_000, FloatBytes(new float[48_000]));
+        BinaryPrimitives.WriteUInt32LittleEndian(wav.AsSpan(40), 0xFFFFFFFF);
+
+        Assert.Equal(16_000, WavAudio.Read16KhzMono(new ForwardOnlyStream(wav), TenMinutes).Length);
     }
 
     [Fact]
@@ -169,6 +224,22 @@ public sealed class WavAudioTests
     }
 
     [Fact]
+    public void A_format_chunk_too_small_to_hold_a_format_is_rejected_as_damaged()
+    {
+        var wav = Wav(Pcm, 16, 1, 16_000, new byte[4]);
+        BinaryPrimitives.WriteUInt32LittleEndian(wav.AsSpan(16), 8);
+
+        Rejected(wav, "format chunk has an invalid size");
+        Assert.Equal(WavProblem.Damaged, ProblemOf(wav));
+    }
+
+    [Fact]
+    public void A_file_that_ends_inside_its_format_chunk_says_so()
+    {
+        Rejected(Wav(Pcm, 16, 1, 16_000, new byte[4])[..30], "ends inside the format chunk");
+    }
+
+    [Fact]
     public void A_skipped_chunk_that_runs_past_the_end_is_rejected()
     {
         var plain = Wav(Pcm, 16, 1, 16_000, PcmBytes16([1]));
@@ -183,7 +254,7 @@ public sealed class WavAudioTests
     {
         var wav = Wav(Pcm, 16, 1, 16_000, PcmBytes16(new short[16_000]));
 
-        Rejected(wav[..(wav.Length / 2)], "ends after");
+        Rejected(wav[..(wav.Length / 2)], "ends after 0.5 of 1.0 seconds of audio");
     }
 
     [Fact]

@@ -63,6 +63,31 @@ public sealed class LongAudioTests
     }
 
     [Fact]
+    public async Task Long_audio_with_no_silence_is_cut_inside_its_quietest_stretch()
+    {
+        var model = new RecordingModel();
+        using var engine = new SpeechEngine(model);
+        var audio = Noise(30 * 16_000);
+        for (var i = 14 * 16_000; i < 14 * 16_000 + 8_000; i++)
+            audio[i] *= 0.05f;
+
+        await engine.TranscribeAsync(audio);
+
+        Assert.InRange(model.Pieces[0].Length, 14 * 16_000, 14 * 16_000 + 8_000);
+    }
+
+    [Fact]
+    public void Disposing_an_engine_twice_does_nothing_the_second_time()
+    {
+        var engine = new SpeechEngine(new RecordingModel());
+        engine.Dispose();
+
+        var second = Record.Exception(engine.Dispose);
+
+        Assert.Null(second);
+    }
+
+    [Fact]
     public async Task Silent_audio_is_cut_as_late_as_a_whole_quiet_window_fits_in_20_seconds()
     {
         var model = new RecordingModel();

@@ -42,6 +42,16 @@ public sealed class MicrophoneTests
         Assert.Equal(8_000, recording.Stop().Length);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void A_longest_duration_of_zero_or_less_is_refused_before_any_microphone_opens(int seconds)
+    {
+        var thrown = Assert.Throws<ArgumentOutOfRangeException>(() => new Microphone().StartRecording(longest: TimeSpan.FromSeconds(seconds)));
+
+        Assert.Equal("longest", thrown.ParamName);
+    }
+
     [MicrophoneFact]
     public void A_microphone_that_is_no_longer_connected_is_named_as_such()
     {
