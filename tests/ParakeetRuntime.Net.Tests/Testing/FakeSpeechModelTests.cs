@@ -72,12 +72,93 @@ public sealed class FakeSpeechModelTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => installing);
         Assert.True(installing.IsCanceled);
         Assert.False(model.IsInstalled);
+        Assert.Equal([0.5], progress.Reported);
+    }
+
+    [Fact]
+    public async Task A_cancel_that_lands_with_the_last_progress_still_installs_nothing_like_the_real_one()
+    {
+        var model = new FakeSpeechModel { IsInstalled = false };
+        using var cancellation = new CancellationTokenSource();
+
+        var installing = model.EnsureInstalledAsync(new CancelAt(1.0, cancellation), cancellation.Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => installing);
+        Assert.False(model.IsInstalled);
+    }
+
+    [Fact]
+    public async Task An_install_cancelled_before_it_starts_reports_no_progress()
+    {
+        var model = new FakeSpeechModel { IsInstalled = false };
+        var progress = new CollectedProgress();
+
+        var installing = model.EnsureInstalledAsync(progress, new CancellationToken(canceled: true));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => installing);
+        Assert.Empty(progress.Values);
+    }
+
+    [Fact]
+    public async Task Installing_from_a_file_that_exists_installs_the_model()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            var model = new FakeSpeechModel { IsInstalled = false };
+
+            await model.InstallFromFileAsync(file);
+
+            Assert.True(model.IsInstalled);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task Installing_from_a_missing_file_fails_with_the_real_models_message()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.gguf");
+        var real = new SpeechModel(Path.Combine(Path.GetTempPath(), $"parakeet-fake-{Guid.NewGuid():N}"), SpeechModel.Parakeet);
+
+        var realFailure = await Assert.ThrowsAsync<FileNotFoundException>(() => real.InstallFromFileAsync(missing));
+        var fakeFailure = await Assert.ThrowsAsync<FileNotFoundException>(() => new FakeSpeechModel { IsInstalled = false }.InstallFromFileAsync(missing));
+
+        Assert.Equal(realFailure.Message, fakeFailure.Message);
+    }
+
+    [Fact]
+    public async Task A_load_cancelled_before_it_starts_is_cancelled_and_loads_nothing()
+    {
+        var model = new FakeSpeechModel();
+
+        var loading = model.LoadAsync(cancellationToken: new CancellationToken(canceled: true));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loading);
+        Assert.True(loading.IsCanceled);
+        Assert.Empty(model.LoadedEngines);
+    }
+
+    [Fact]
+    public async Task By_default_a_loaded_engine_reads_unknown_audio_as_empty_text_and_the_fake_GPU_is_named_Fake()
+    {
+        var model = new FakeSpeechModel { HasGpu = true };
+
+        using var engine = await model.LoadAsync(new SpeechEngineOptions(GpuNameContains: "fake"));
+
+        Assert.Equal("", await engine.TranscribeAsync(new float[10]));
+        Assert.True(engine.IsUsingGpu);
     }
 
     private sealed class CancelAt(double fraction, CancellationTokenSource cancellation) : IProgress<double>
     {
+        public List<double> Reported { get; } = [];
+
         public void Report(double value)
         {
+            Reported.Add(value);
             if (value >= fraction)
                 cancellation.Cancel();
         }

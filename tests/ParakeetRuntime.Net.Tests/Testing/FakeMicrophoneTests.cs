@@ -22,6 +22,31 @@ public sealed class FakeMicrophoneTests
     }
 
     [Fact]
+    public void A_microphone_given_no_audio_records_silence_of_no_length_from_a_named_device()
+    {
+        var microphone = new FakeMicrophone();
+
+        var device = Assert.Single(microphone.Devices());
+        using var recording = microphone.StartRecording(device);
+
+        Assert.False(string.IsNullOrWhiteSpace(device.Id));
+        Assert.False(string.IsNullOrWhiteSpace(device.Name));
+        Assert.Empty(recording.Stop());
+    }
+
+    [Fact]
+    public void A_disposed_recording_says_so()
+    {
+        var recording = new FakeMicrophone().StartRecording();
+        var before = ((FakeMicrophoneRecording)recording).IsDisposed;
+
+        recording.Dispose();
+
+        Assert.False(before);
+        Assert.True(((FakeMicrophoneRecording)recording).IsDisposed);
+    }
+
+    [Fact]
     public void A_recording_keeps_at_most_the_longest_duration()
     {
         var microphone = new FakeMicrophone(new float[32_000]);

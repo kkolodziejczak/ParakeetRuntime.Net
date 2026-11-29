@@ -135,6 +135,55 @@ public sealed class FakeSpeechEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Holding_again_while_held_still_lets_everything_finish_on_one_release()
+    {
+        using var engine = new FakeSpeechEngine { Otherwise = "done" };
+        engine.HoldTranscriptions();
+        var first = engine.TranscribeAsync(new float[10]);
+        await engine.WaitForRequestsAsync(1).WaitAsync(TimeSpan.FromSeconds(10));
+
+        engine.HoldTranscriptions();
+        engine.ReleaseTranscriptions();
+
+        Assert.Equal("done", await first.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task Waiting_for_several_requests_finishes_only_when_all_have_arrived()
+    {
+        using var engine = new FakeSpeechEngine();
+        var waiting = engine.WaitForRequestsAsync(2);
+
+        await engine.TranscribeAsync(new float[10]);
+        var afterOne = waiting.IsCompleted;
+        await engine.TranscribeAsync(new float[10]);
+
+        Assert.False(afterOne);
+        await waiting.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task By_default_audio_not_in_the_dictionary_reads_as_empty_text_on_the_CPU()
+    {
+        using var engine = new FakeSpeechEngine();
+
+        Assert.Equal("", await engine.TranscribeAsync(new float[10]));
+        Assert.Equal("Fake (CPU)", engine.Backend);
+        Assert.False(engine.IsUsingGpu);
+    }
+
+    [Fact]
+    public void Disposing_twice_does_nothing_the_second_time()
+    {
+        var engine = new FakeSpeechEngine();
+        engine.Dispose();
+
+        var second = Task.Run(engine.Dispose);
+
+        Assert.True(second.Wait(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
     public async Task Disposing_lets_the_running_transcription_finish_and_refuses_the_ones_still_waiting()
     {
         var engine = new FakeSpeechEngine { Otherwise = "done" };
@@ -191,5 +240,6 @@ public sealed class FakeSpeechEngineTests : IDisposable
         engine.Dispose();
         await Assert.ThrowsAsync<ObjectDisposedException>(() => engine.TranscribeAsync(new float[10]));
         Assert.True(engine.IsDisposed);
+        Assert.Empty(engine.Requests);
     }
 }

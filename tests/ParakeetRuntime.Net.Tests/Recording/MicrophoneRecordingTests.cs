@@ -106,6 +106,39 @@ public sealed class MicrophoneRecordingTests
     }
 
     [Fact]
+    public void Dispose_returns_only_once_the_microphone_is_closed()
+    {
+        var packets = new Packets([0.5f]) { DisposeTakes = TimeSpan.FromMilliseconds(200) };
+        var recording = new MicrophoneRecording(() => packets, TenMinutes, Patience);
+
+        recording.Dispose();
+
+        Assert.True(packets.Disposed);
+    }
+
+    [Fact]
+    public void Stop_keeps_the_audio_that_arrived_just_before_it()
+    {
+        var packets = new Packets([1f]);
+        using var recording = new MicrophoneRecording(() => packets, TenMinutes, Patience);
+        WaitUntil(() => recording.Duration > TimeSpan.Zero);
+
+        packets.Arrive([2f]);
+
+        Assert.Equal([1f, 2f], recording.Stop());
+    }
+
+    [Fact]
+    public void Audio_beyond_the_longest_duration_is_cleared_from_memory()
+    {
+        var packets = new Packets([1f, 2f, 3f]);
+        using var recording = new MicrophoneRecording(() => packets, TimeSpan.FromSeconds(2 / 16_000.0), Patience);
+
+        Assert.Equal([1f, 2f], recording.Stop());
+        Assert.Equal([0f, 0f, 0f], packets.Handed[0]);
+    }
+
+    [Fact]
     public void Audio_from_a_microphone_that_opens_after_the_start_timeout_is_cleared_and_dropped()
     {
         using var opening = new ManualResetEventSlim();
@@ -174,29 +207,39 @@ public sealed class MicrophoneRecordingTests
 
     private sealed class Packets(params float[][] packets) : IMicrophonePackets
     {
-        private int next;
+        private readonly Queue<float[]> waiting = new(packets);
         public Exception? ThenFail { get; init; }
         public ManualResetEventSlim? ThenHangUntil { get; init; }
         public List<float[]> Handed { get; } = [];
-        public bool Disposed { get; private set; }
+        public volatile bool Disposed;
+
+        public void Arrive(float[] packet)
+        {
+            lock (waiting)
+                waiting.Enqueue(packet);
+        }
 
         public float[]? NextPacket()
         {
-            if (next < packets.Length)
+            lock (waiting)
             {
-                var packet = packets[next++];
-                Handed.Add(packet);
-                return packet;
+                if (waiting.TryDequeue(out var packet))
+                {
+                    Handed.Add(packet);
+                    return packet;
+                }
             }
             ThenHangUntil?.Wait();
             return ThenFail is null ? null : throw ThenFail;
         }
 
         public ManualResetEventSlim? DisposeWaitsFor { get; init; }
+        public TimeSpan DisposeTakes { get; init; }
 
         public void Dispose()
         {
             DisposeWaitsFor?.Wait();
+            Thread.Sleep(DisposeTakes);
             Disposed = true;
         }
     }
