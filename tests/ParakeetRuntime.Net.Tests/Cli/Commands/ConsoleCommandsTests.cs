@@ -25,10 +25,13 @@ public sealed class ConsoleCommandsTests : IDisposable
     private Task<int> Run(ISpeechModel model, string input, params string[] args) =>
         ConsoleCommands.RunAsync(args, model, microphone, new StringReader(input), output, errors, openedPages.Add, CancellationToken.None);
 
-    [Fact]
-    public async Task Help_lists_every_command_on_standard_output()
+    [Theory]
+    [InlineData("--help")]
+    [InlineData("-h")]
+    [InlineData("/?")]
+    public async Task Help_lists_every_command_on_standard_output(string flag)
     {
-        var exit = await Run(MissingModel, "", "--help");
+        var exit = await Run(MissingModel, "", flag);
 
         Assert.Equal(0, exit);
         Assert.Contains("transcribe <file.wav>", output.ToString());
@@ -41,6 +44,9 @@ public sealed class ConsoleCommandsTests : IDisposable
     [InlineData("translate")]
     [InlineData("transcribe")]
     [InlineData("transcribe", "a.wav", "--device", "tpu")]
+    [InlineData("transcribe", "a.wav", "--device", "nvidia")]
+    [InlineData("transcribe", "a.wav", "--device", "gpu:")]
+    [InlineData("serve", "--port", "0")]
     [InlineData("transcribe", "a.wav", "--colour", "red")]
     [InlineData("download", "--from")]
     [InlineData("transcribe", "")]
@@ -55,6 +61,55 @@ public sealed class ConsoleCommandsTests : IDisposable
         Assert.Equal(2, exit);
         Assert.Contains("transcribe <file.wav>", errors.ToString());
         Assert.Empty(output.ToString());
+    }
+
+    [Fact]
+    public async Task The_highest_port_number_is_accepted()
+    {
+        var exit = await ConsoleCommands.RunAsync(["serve", "--port", "65535", "--no-browser"], MissingModel, microphone, new StringReader(""), output, errors, openedPages.Add, new CancellationToken(canceled: true));
+
+        Assert.NotEqual(2, exit);
+        Assert.DoesNotContain("transcribe <file.wav>", errors.ToString());
+    }
+
+    [Theory]
+    [InlineData("cpu", false)]
+    [InlineData("gpu", true)]
+    [InlineData("gpu:rtx", true)]
+    [InlineData("gpu:intel", false)]
+    public async Task The_device_option_chooses_where_the_model_runs(string device, bool onGpu)
+    {
+        var model = new FakeSpeechModel { HasGpu = true, GpuName = "NVIDIA GeForce RTX 5070 Ti" };
+
+        var exit = await Run(model, "\n", "record", "--device", device);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(onGpu, model.LoadedEngines.Single().IsUsingGpu);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(true, "transcribe", "a.wav")]
+    [InlineData(true, "record", "--list-gpus")]
+    [InlineData(true, "download")]
+    [InlineData(true, "serve")]
+    [InlineData(true, "--help")]
+    [InlineData(true, "-h")]
+    [InlineData(true, "/?")]
+    [InlineData(false, "--corpus", "list.txt")]
+    [InlineData(false, "--list-gpus")]
+    public void Only_the_user_commands_are_run_as_user_commands(bool isUserCommand, params string[] args)
+    {
+        Assert.Equal(isUserCommand, ConsoleCommands.IsUserCommand(args));
+    }
+
+    [Fact]
+    public void Version_prints_the_apps_version()
+    {
+        var (exit, standardOutput) = RunTheExe(["--version"]);
+
+        Assert.Equal(0, exit);
+        Assert.Matches(@"^\d+\.\d+\.\d+", standardOutput);
     }
 
     [Theory]
@@ -78,8 +133,23 @@ public sealed class ConsoleCommandsTests : IDisposable
         var exit = await Run(new FakeSpeechModel(), "", "transcribe", missing, "--device", "cpu");
 
         Assert.Equal(1, exit);
-        Assert.Contains("missing.wav", errors.ToString());
+        Assert.Contains($"There is no file {missing}.", errors.ToString());
         Assert.Empty(output.ToString());
+    }
+
+    [Fact]
+    public async Task Transcribe_prints_the_text_and_says_which_file_runs_where()
+    {
+        var wav = Path.Combine(folder, "hello.wav");
+        await File.WriteAllBytesAsync(wav, ToneWav(seconds: 1));
+        var model = new FakeSpeechModel(new Dictionary<string, string> { ["hello.wav"] = "Hello there." });
+
+        var exit = await Run(model, "", "transcribe", wav, "--device", "cpu");
+
+        Assert.Equal(0, exit);
+        Assert.Equal("Hello there." + Environment.NewLine, output.ToString());
+        Assert.Contains("hello.wav", errors.ToString());
+        Assert.Contains("Fake (CPU)", errors.ToString());
     }
 
     [Fact]
@@ -119,6 +189,55 @@ public sealed class ConsoleCommandsTests : IDisposable
     }
 
     [Fact]
+    public async Task Download_shows_its_progress_and_then_on_a_new_line_where_the_model_is()
+    {
+        var model = new FakeSpeechModel { IsInstalled = false, Folder = folder };
+
+        var exit = await Run(model, "", "download");
+
+        Assert.Equal(0, exit);
+        Assert.True(model.IsInstalled);
+        Assert.Contains("Downloading the speech model: 50%", errors.ToString());
+        Assert.Contains($"Downloading the speech model: 100%{Environment.NewLine}The speech model is installed at {model.Path}.", errors.ToString());
+    }
+
+    [Fact]
+    public async Task Download_from_a_file_installs_it_even_when_a_model_is_installed()
+    {
+        var copy = Path.Combine(folder, "copy.gguf");
+        await File.WriteAllBytesAsync(copy, [1]);
+
+        var exit = await Run(new FakeSpeechModel(), "", "download", "--from", copy);
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Installing the speech model: 100%", errors.ToString());
+        Assert.DoesNotContain("already installed", errors.ToString());
+    }
+
+    [Fact]
+    public async Task Download_from_a_missing_file_names_it_and_exits_with_1()
+    {
+        var missing = Path.Combine(folder, "missing.gguf");
+
+        var exit = await Run(new FakeSpeechModel { IsInstalled = false }, "", "download", "--from", missing);
+
+        Assert.Equal(1, exit);
+        Assert.Contains($"There is no file {missing}.", errors.ToString());
+    }
+
+    [Fact]
+    public void Progress_shows_each_whole_percent_once()
+    {
+        var shown = new StringWriter();
+        var progress = new PercentProgress(shown, "Downloading");
+
+        foreach (var fraction in new[] { 0.01, 0.019, 0.5, 0.5, 1.0 })
+            progress.Report(fraction);
+
+        Assert.Equal("\rDownloading: 1%\rDownloading: 50%\rDownloading: 100%", shown.ToString());
+    }
+
+    [Fact]
     public async Task Download_from_a_file_that_is_not_the_model_installs_nothing_and_exits_with_1()
     {
         var notTheModel = Path.Combine(folder, "other.gguf");
@@ -153,6 +272,7 @@ public sealed class ConsoleCommandsTests : IDisposable
 
         Assert.Equal(0, exit);
         Assert.Contains("Press Enter", errors.ToString());
+        Assert.Contains("1.0 s on Fake (CPU)", errors.ToString());
         Assert.Equal("Hello there." + Environment.NewLine, output.ToString());
         Assert.Equal(16_000, model.LoadedEngines.Single().Requests.Single().Samples16KhzMono.Length);
     }
@@ -179,8 +299,10 @@ public sealed class ConsoleCommandsTests : IDisposable
 
         Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, health);
         Assert.Equal(0, exit);
-        Assert.Contains($"http://127.0.0.1:{port}/", errors.ToString());
+        Assert.Contains($"http://127.0.0.1:{port}/ until Ctrl+C", errors.ToString());
+        Assert.Contains($"http://127.0.0.1:{port}/v1/audio/transcriptions", errors.ToString());
         Assert.Contains("parakeet-runtime download", errors.ToString());
+        Assert.EndsWith("Stopped." + Environment.NewLine, errors.ToString());
         Assert.Empty(openedPages);
     }
 
@@ -211,6 +333,7 @@ public sealed class ConsoleCommandsTests : IDisposable
 
         Assert.Equal(0, exit);
         Assert.Equal(["http://127.0.0.1:5092/"], openedPages);
+        Assert.DoesNotContain("Press Enter", errors.ToString());
     }
 
     [DefaultPortFreeFact]
