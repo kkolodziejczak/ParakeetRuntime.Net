@@ -1292,3 +1292,20 @@ Rejected, `--gemm-bench` on the MX450 against the shipped 64 × 64 kernel, bits 
   (1.08–1.60 s).
 - README rows: time per minute of audio is RTF × 60 (MX450 1.00–1.04 s, CPU 3.19–3.32 s, UHD
   5.17–5.48 s).
+
+## 2026-12-05 · Smoke check of 0.6.0 against v0.5.0 on the laptop
+
+- **Machine:** Intel Core i7-11850H laptop, NVIDIA GeForce MX450 2 GB (driver 596.71)
+- **Commits:** `94952ea` (`master`, the 0.6.0 code) against `v0.5.0` (`19d3ff7`)
+- **Model:** `parakeet-tdt-0.6b-v3.q8_0.gguf`
+- **Audio:** the eight acceptance clips in `scripts/acceptance/audio` plus the file that joins them (about 60 s)
+- **Command:** `scripts/Test-Smoke.ps1 -Baseline v0.5.0 -Affinity 5500`; 5 rounds, 3 passes each, best pass reported
+
+| Device | v0.5.0 | 0.6.0 | Change | Transcripts |
+| --- | --- | --- | --- | --- |
+| CPU (4 cores, `5500`) | 6.63 s | 6.48 s | −2.3% | identical |
+| MX450 | 2.06 s | 2.07 s | +0.5% | identical |
+
+- The CPU rounds ranged from 6.48 to 8.51 s for both builds, so the CPU difference is noise; the GPU
+  rounds stayed within 2.06–2.08 s.
+- Result: PASS. The release notes for 0.6.0 quote these numbers.
