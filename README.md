@@ -30,14 +30,14 @@ Both engines ran the same model (`parakeet-tdt-0.6b-v3.q8_0.gguf`) on the same h
 
 | Machine | Device | 1 min of audio | vs. NeMo (same device) | Wrong words in 100 | Model load |
 | --- | --- | --- | --- | --- | --- |
-| Desktop | GPU (RTX 5070 Ti) | **0.15–0.16 s** | 2.1–2.3× faster | 5–6 (same as NeMo) | 1.9 s (NeMo: 0.6–1.6 s) |
-| Desktop | CPU (Core Ultra 7 270K Plus) | **0.88–0.90 s** | 4.2–4.3× faster | 5–6 (same as NeMo) | 1.0 s (NeMo: 0.6–1.6 s) |
-| Desktop | Integrated GPU | **1.8 s** | 2.2× faster | 5–6 (same as NeMo) | 2.3 s (NeMo: 0.6–1.6 s) |
+| Desktop | GPU (RTX 5070 Ti) | **0.12 s** | 2.6–2.8× faster | 5–6 (same as NeMo) | 0.4–0.5 s (NeMo: 0.6–1.6 s) |
+| Desktop | CPU (Core Ultra 7 270K Plus) | **0.88–0.90 s** | 4.2–4.3× faster | 5–6 (same as NeMo) | 0.2 s (NeMo: 0.6–1.6 s) |
+| Desktop | Integrated GPU | **1.8 s** | 2.2× faster | 5–6 (same as NeMo) | 0.3–0.4 s (NeMo: 0.6–1.6 s) |
 | Laptop | GPU (MX450) | **1.0 s** | 1.7–1.8× faster | 6–7 (same as NeMo) | 0.6 s (NeMo: 1.1–1.6 s) |
 | Laptop | CPU (Core i7-11850H) | **3.2–3.3 s** | 3.7× faster | 6–7 (same as NeMo) | 0.4 s (NeMo: 1.1–1.6 s) |
 | Laptop | Integrated GPU (UHD) | **5.2–5.5 s** | 1.0–1.1× faster | 6–7 (same as NeMo) | 0.4–0.5 s (NeMo: 1.1–1.6 s) |
 
-Desktop numbers were measured on 2026-11-22 and 2026-11-23 on the engine before it moved into this repository. Laptop numbers were measured on 2026-11-27 at [`22fb689`](https://github.com/kkolodziejczak/ParakeetRuntime.Net/commit/22fb689), against NeMo's run on the same laptop and clips on 2026-11-25. The desktop's numbers predate the 2026-11-26 and 2026-11-27 speed-ups. An integrated GPU runs only when you name it; the CPU beats it. Every run, with its command and full numbers, is in [benchmarks.md](https://github.com/kkolodziejczak/ParakeetRuntime.Net/blob/master/docs/benchmarks.md).
+The desktop GPU row and the desktop load times were measured on 2026-12-05 at [`371973c`](https://github.com/kkolodziejczak/ParakeetRuntime.Net/commit/371973c), with NeMo on the same day. The desktop CPU and integrated GPU speeds are from 2026-11-23, before the engine moved into this repository; a re-check on the Polish clips on 2026-12-05 found them no slower. Laptop numbers were measured on 2026-11-27 at [`22fb689`](https://github.com/kkolodziejczak/ParakeetRuntime.Net/commit/22fb689), against NeMo's run on the same laptop and clips on 2026-11-25. An integrated GPU runs only when you name it; the CPU beats it. Every run, with its command and full numbers, is in [benchmarks.md](https://github.com/kkolodziejczak/ParakeetRuntime.Net/blob/master/docs/benchmarks.md).
 
 ## Quick start
 

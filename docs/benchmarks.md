@@ -1309,3 +1309,97 @@ Rejected, `--gemm-bench` on the MX450 against the shipped 64 × 64 kernel, bits 
 - The CPU rounds ranged from 6.48 to 8.51 s for both builds, so the CPU difference is noise; the GPU
   rounds stayed within 2.06–2.08 s.
 - Result: PASS. The release notes for 0.6.0 quote these numbers.
+
+## 2026-12-05 · Smoke check of 0.6.0 against v0.5.0 on the desktop
+
+- **Machine:** Intel Core Ultra 7 270K Plus, 95 GB RAM; NVIDIA GeForce RTX 5070 Ti (driver 610.88)
+- **Commits:** `371973c` (`master`, the 0.6.0 code and its release notes) against `v0.5.0` (`19d3ff7`)
+- **Model:** `parakeet-tdt-0.6b-v3.q8_0.gguf`
+- **Audio:** the eight acceptance clips in `scripts/acceptance/audio` plus the file that joins them (126.8 s in all)
+- **Command:** `scripts/Test-Smoke.ps1 -Baseline v0.5.0 -Affinity C03`; 5 rounds, 3 passes each, best pass reported
+
+| Device | v0.5.0 | 0.6.0 | Change | Transcripts |
+| --- | --- | --- | --- | --- |
+| CPU (4 P-cores, `C03`) | 1.74 s | 1.74 s | 0.0% | identical |
+| RTX 5070 Ti | 0.24 s | 0.23 s | −4.2% | identical |
+
+- The CPU passes ranged from 1.74 to 2.87 s for both builds; the GPU passes stayed within 0.23–0.27 s.
+  The log prints pass times to 0.01 s, so the GPU difference is one step of rounding.
+- Result: PASS.
+
+## 2026-12-05 · Desktop CPU against the 2026-11-23 matrix: run-to-run noise
+
+- **Machine:** Intel Core Ultra 7 270K Plus (CPUs 0, 1, 10–13 and 22–23 are P-cores, from
+  `GetSystemCpuSetInformation`), 95 GB RAM, High performance power plan; NVIDIA GeForce RTX 5070 Ti (driver
+  610.88) and Intel(R) Graphics (driver 32.0.101.8331); Docker Desktop, Spotify, Brave and Steam open and idle
+- **Commits:** `371973c` (`master`) and `4738960` (the engine as moved in from LocalBuddy `19d2905` on 2026-11-23)
+- **Model:** `parakeet-tdt-0.6b-v3.q8_0.gguf`; NeMo-Speech.cpp v0.2.0
+- **Audio:** the desktop corpus, FLEURS dev `pl_pl` `wav16`, clips of 20 s or less (147 clips, 1,325.6 s)
+- **Command:** `parakeet-runtime --corpus <list> --reference <dev.tsv> --max-seconds 20 --device cpu --affinity <mask> --passes <n>`
+
+`scripts/Run-Matrix.ps1` on all devices was stopped after this corpus. Its runs, 3 passes, best reported:
+
+| Run | RTF | WER |
+| --- | --- | --- |
+| NeMo-Speech.cpp CPU | 0.08134 | 5.72% |
+| NeMo-Speech.cpp `vulkan:0` (RTX 5070 Ti) | 0.00583 | 5.53% |
+| NeMo-Speech.cpp `vulkan:1` (Intel) | 0.06683 | 5.53% |
+| ParakeetRuntime RTX 5070 Ti | 0.00206 | 5.61% |
+| ParakeetRuntime Intel iGPU | 0.03109 | 5.61% |
+| ParakeetRuntime CPU | 0.01821 | 5.76% |
+
+The CPU row was 21% slower than the 2026-11-23 matrix (0.01505), and NeMo's CPU about 29% slower than the
+0.063 that record's ratio implies. Checks that followed, one at a time:
+
+| Check | Passes | RTF (best pass of each run) |
+| --- | --- | --- |
+| `371973c` alone, `C03` | 3 | 0.01708 |
+| `4738960`, then `371973c`, then again, `C03` | 2 | 0.01512, 0.01710, 0.01798, 0.01434 |
+| First 50 clips, `C03` / `3C00` / `C03` / `3C00` | 2 | 0.01445 / 0.01692 / 0.01515 / 0.01534 |
+| First 50 clips, `C03C03` (8 P-cores, 8 threads) | 2 | 0.01087 |
+
+- The same build lands anywhere within about 20% from one full run to the next, and the 2026-11-23 build
+  does too, so the matrix's CPU row is noise, not a regression. Today's best, 0.01434, is 5% below the
+  2026-11-23 row. The cause of the swings is not traced.
+- Pinning other P-cores (`3C00`) is no faster than `C03`.
+- WER is 5.76% for both builds in every run.
+- The integrated GPU's passes agree to 0.1% (0.03109–0.03110) and sit 1.8% above the 2026-11-23 row, within
+  that row's variation; the README keeps the 2026-11-23 CPU and integrated GPU rows.
+- With 8 P-cores and 8 threads, the library's default on this CPU, the first 50 clips run about 1.3× faster
+  than on 4.
+
+## 2026-12-05 · Desktop GPU row and load times of the README table
+
+- **Machine:** Intel Core Ultra 7 270K Plus, 95 GB RAM; NVIDIA GeForce RTX 5070 Ti (driver 610.88) and Intel(R)
+  Graphics (driver 32.0.101.8331)
+- **Commit:** `371973c` (`master`)
+- **Model:** `parakeet-tdt-0.6b-v3.q8_0.gguf`; NeMo-Speech.cpp v0.2.0, the same version as the 2026-11-22/23 runs
+- **Audio:** the desktop corpus, FLEURS dev clips of 20 s or less: `pl_pl` 147 clips (1,325.6 s), `en_us`
+  149 clips (1,433.5 s)
+- **Command:** `parakeet-runtime --corpus <list> --reference <dev.tsv> --max-seconds 20 --passes 3 --affinity C03`
+  with `--device gpu:RTX`, and with `--nemo <nemo-speech.exe> --device vulkan:0`; Polish from the stopped
+  `Run-Matrix.ps1` run above, English the same arguments by hand. Load: a console app on the package calls
+  `SpeechModel.LoadAsync`, transcribes one clip (`en_us` `10010138729160973689.wav`, 6.5 s) and disposes, 3 times per process, 3 processes per device,
+  devices alternating, no affinity
+
+| | PL RTF | EN RTF | NeMo `vulkan:0` PL / EN | × NeMo | WER PL / EN | NeMo WER PL / EN |
+| --- | --- | --- | --- | --- | --- | --- |
+| RTX 5070 Ti | 0.00206 | 0.00198 | 0.00583 / 0.00517 | 2.83 / 2.61 | 5.61% / 5.25% | 5.53% / 5.44% |
+
+Against the 2026-11-23 matrix: RTX 0.00260 → 0.00206 (Polish) and 0.00245 → 0.00198 (English), 1.26× and
+1.24× faster; NeMo-Speech.cpp `vulkan:0` was about 0.0060 and 0.0051 then (implied by that record's rounded ratios), so
+it is about the same.
+
+| Load | First in a process | Later in the process | Corpus bench "loaded in" |
+| --- | --- | --- | --- |
+| RTX 5070 Ti | 0.41–0.53 s | 0.31–0.32 s | 0.36–0.47 s |
+| Intel iGPU | 0.32–0.37 s | 0.28–0.31 s | 0.41 s |
+| CPU | 0.17–0.19 s | 0.15–0.17 s | 0.20 s |
+| NeMo-Speech.cpp | | | 0.55–1.58 s |
+
+- On 2026-11-23 the GPU loads took 1.93–1.94 s (RTX) and 2.29–2.31 s (Intel), and the CPU about 1.0 s; the
+  2026-11-26 load work (shader bytecode, parallel packing, overlapped upload) explains the difference.
+- README rows: time per minute of audio is RTF × 60 (RTX 0.12 s); the load column uses the first load in a
+  process.
+- English: 117 of 149 transcripts identical to NeMo's on the same GPU; Polish: 142 of 147 identical to
+  NeMo's CPU run.

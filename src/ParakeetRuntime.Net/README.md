@@ -39,14 +39,14 @@ Compared with NVIDIA's C++ engine, NeMo-Speech.cpp, running the same `parakeet-t
 
 | Machine and device | 1 min of audio | vs. NeMo (same device) |
 | --- | --- | --- |
-| Desktop GPU (RTX 5070 Ti) | **0.15–0.16 s** | 2.1–2.3× faster |
+| Desktop GPU (RTX 5070 Ti) | **0.12 s** | 2.6–2.8× faster |
 | Desktop CPU (Core Ultra 7 270K Plus) | **0.88–0.90 s** | 4.2–4.3× faster |
 | Desktop integrated GPU | **1.8 s** | 2.2× faster |
 | Laptop GPU (MX450) | **1.0 s** | 1.7–1.8× faster |
 | Laptop CPU (Core i7-11850H) | **3.2–3.3 s** | 3.7× faster |
 | Laptop integrated GPU (UHD) | **5.2–5.5 s** | 1.0–1.1× faster |
 
-Desktop numbers were measured on 2026-11-22 and 2026-11-23 before the engine moved into this repository. Laptop numbers were measured on 2026-11-27 at [`22fb689`](https://github.com/kkolodziejczak/ParakeetRuntime.Net/commit/22fb689), against NeMo's run on the same laptop and clips on 2026-11-25. The desktop's numbers predate the 2026-11-26 and 2026-11-27 speed-ups. Model load times and every raw run are in [benchmarks.md](https://github.com/kkolodziejczak/ParakeetRuntime.Net/blob/master/docs/benchmarks.md).
+The desktop GPU row was measured on 2026-12-05 at [`371973c`](https://github.com/kkolodziejczak/ParakeetRuntime.Net/commit/371973c), with NeMo on the same day. The desktop CPU and integrated GPU rows are from 2026-11-23, before the engine moved into this repository; a re-check on the Polish clips on 2026-12-05 found them no slower. Laptop numbers were measured on 2026-11-27 at [`22fb689`](https://github.com/kkolodziejczak/ParakeetRuntime.Net/commit/22fb689), against NeMo's run on the same laptop and clips on 2026-11-25. Model load times and every raw run are in [benchmarks.md](https://github.com/kkolodziejczak/ParakeetRuntime.Net/blob/master/docs/benchmarks.md).
 
 ## Requirements and docs
 
