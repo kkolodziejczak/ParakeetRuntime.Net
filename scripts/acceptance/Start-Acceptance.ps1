@@ -33,7 +33,9 @@ $Release = Join-Path $Repo "artifacts\release\$Version"
 $Exe = Join-Path $Release "ParakeetRuntime.Net-$Version-win-x64\parakeet-runtime.exe"
 $Package = Join-Path $Release "ParakeetRuntime.Net.$Version.nupkg"
 $Work = Join-Path $Repo "artifacts\acceptance\$Version"
-$Results = Join-Path $Work ("results-{0:yyyy-MM-dd-HHmm}.md" -f (Get-Date))
+$Results = Join-Path $Work ("results-{0:yyyy-MM-dd-HHmmss}.md" -f (Get-Date))
+$StepIds = '1.1 1.2 1.3 1.4 1.5 1.6 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 3.1 3.2 3.3 3.4 3.5 3.6 4.1 4.2 4.3 4.4 4.5 4.6 4.7 4.8 4.9 4.10 5.1 5.2 5.3' -split ' '
+if ($From -and $StepIds -notcontains $From) { throw "There is no step $From; the steps are $($StepIds -join ', ')." }
 $Checks = Join-Path $Work 'checks\acceptance-checks.exe'
 $Audio = Join-Path $PSScriptRoot 'audio'
 $Models = Join-Path $env:LOCALAPPDATA 'ParakeetRuntime\models'
@@ -48,7 +50,9 @@ $PolishLetters = '[' + (-join [char[]](0x105, 0x107, 0x119, 0x142, 0x144, 0xF3, 
 $script:Started = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 $script:Reached = [string]::IsNullOrWhiteSpace($From)
 $script:Passed = 0; $script:Failed = 0; $script:Skipped = 0
-$script:PrivacySwitchOff = $false
+$script:PrivacySwitchToRestore = $null
+$script:ModelsMoved = $false
+$CommandTimeoutMs = 600000
 
 function Say([string] $text, [string] $color = 'Gray') { Write-Host $text -ForegroundColor $color }
 
@@ -57,11 +61,13 @@ function Reference([string] $file) { ($Clips | Where-Object file -eq $file).text
 
 # ---------------------------------------------------------------- Steps and verdicts
 
+function Selected([string] $id) {
+    if ($id -eq $From) { $script:Reached = $true }
+    $script:Reached
+}
+
 function Step([string] $id, [string] $title, [scriptblock] $body) {
-    if (-not $script:Reached) {
-        if ($id -ne $From) { return }
-        $script:Reached = $true
-    }
+    if (-not (Selected $id)) { return }
     Write-Host ''
     Say "=== $id  $title" White
     $script:Problems = New-Object System.Collections.Generic.List[string]
@@ -72,7 +78,7 @@ function Step([string] $id, [string] $title, [scriptblock] $body) {
 }
 
 function Skip-Step([string] $id, [string] $title, [string] $why) {
-    if (-not $script:Reached) { return }
+    if (-not (Selected $id)) { return }
     $script:Skipped++
     Write-Result $id $title 'skipped' $why
 }
@@ -109,7 +115,11 @@ function Invoke-Exe([string[]] $arguments, [scriptblock] $whileRunning, [switch]
     $out = $process.StandardOutput.ReadToEndAsync()
     $err = if ($Spoken) { $null } else { $process.StandardError.ReadToEndAsync() }
     if ($whileRunning) { Press-Enter $process $whileRunning }
-    $process.WaitForExit()
+    if (-not $process.WaitForExit($CommandTimeoutMs)) {
+        & taskkill.exe /PID $process.Id /T /F | Out-Null
+        Check $false "parakeet-runtime $($arguments -join ' ') did not finish within $($CommandTimeoutMs / 60000) minutes"
+        $process.WaitForExit()
+    }
     $run = [pscustomobject]@{ Code = $process.ExitCode; Out = $out.Result.Trim(); Err = $(if ($err) { $err.Result.Trim() } else { '' }) }
     $run.Err -split "`r?`n" | Where-Object { $_ } | ForEach-Object { Say "    $_" DarkGray }
     if ($run.Out) { Say "    $($run.Out)" White }
@@ -143,8 +153,10 @@ function Check-Transcript([string] $expected, [string] $actual, [int] $mostPerce
     $actualFile = Join-Path $Work 'actual.txt'
     [IO.File]::WriteAllText($expectedFile, $expected, $Utf8)
     [IO.File]::WriteAllText($actualFile, $actual, $Utf8)
-    $errors, $words = (& $Checks wer $expectedFile $actualFile) -split ' '
-    $percent = if ([int]$words -eq 0) { 100 } else { 100.0 * [int]$errors / [int]$words }
+    $counted = "$(& $Checks wer $expectedFile $actualFile)"
+    if ($LASTEXITCODE -ne 0 -or $counted -notmatch '^(\d+) (\d+)$') { Check $false "${what}: the word count failed: $counted"; return }
+    $errors, $words = [int]$Matches[1], [int]$Matches[2]
+    $percent = if ($words -eq 0) { 100 } else { 100.0 * $errors / $words }
     Check ($percent -le $mostPercent) ("{0}: {1} of {2} words wrong ({3:0.#}%, at most {4}%)" -f $what, $errors, $words, $percent, $mostPercent)
 }
 
@@ -168,6 +180,19 @@ function Check-Failure($run, [string] $message) {
     Check ($run.Err.Contains($message)) "it says ""$message"""
 }
 
+function Check-Interrupted([string[]] $arguments, [string] $readyText, [int] $expectedExit, [string] $message) {
+    $run = Invoke-Checks (@('interrupt', '--after-output', $readyText, '--', $Exe) + $arguments)
+    $run.Lines | ForEach-Object { Say "    $_" DarkGray }
+    Check ($run.Code -eq 0) 'Ctrl+C was delivered and the exe stopped'
+    Check (($run.Lines -join "`n").Contains($message)) "it printed ""$message"""
+    Check ($run.Lines -contains "ctrl-c-delivered=True stopped-by-ctrl-c=True exit=$expectedExit") "exit code $expectedExit"
+}
+
+function Use-Microphones([string] $action) {
+    $said = "$(& $Checks microphones $action $HiddenMicrophones)"
+    Check ($LASTEXITCODE -eq 0) "microphones ${action}: $said"
+}
+
 # ---------------------------------------------------------------- Processes, port and the models folder
 
 function Start-Exe([string[]] $arguments, [string] $errorsFile) {
@@ -182,7 +207,7 @@ function Start-Exe([string[]] $arguments, [string] $errorsFile) {
 function Wait-Health([int] $seconds = 90, [switch] $AnyAnswer) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) {
-        $code = & curl.exe -s -o NUL -w '%{http_code}' "$Origin/health"
+        $code = & curl.exe -s --max-time 5 -o NUL -w '%{http_code}' "$Origin/health"
         if ($code -eq '200' -or ($AnyAnswer -and $code -ne '000')) { return $true }
         Start-Sleep -Milliseconds 500
     }
@@ -192,7 +217,16 @@ function Wait-Health([int] $seconds = 90, [switch] $AnyAnswer) {
 
 function Ensure-Server {
     if (-not (Port-Listeners)) { Start-Exe @('serve', '--no-browser') | Out-Null; [void](Wait-Health) }
-    $script:Started | Where-Object { -not $_.HasExited } | Select-Object -Last 1
+    $ours = @($script:Started | Where-Object { -not $_.HasExited } | ForEach-Object Id)
+    $owner = @(Port-Listeners | ForEach-Object OwningProcess | Sort-Object -Unique)
+    if (@($owner | Where-Object { $ours -notcontains $_ }).Count -gt 0) { throw "port 5092 belongs to process $($owner -join ', '), not to this build's server." }
+    $script:Started | Where-Object { $_.Id -in $owner } | Select-Object -Last 1
+}
+
+function Invoke-Curl([string[]] $arguments) {
+    $reply = (& curl.exe -s --max-time 120 @arguments | Out-String).Trim()
+    Check ($LASTEXITCODE -eq 0) "curl exited with $LASTEXITCODE"
+    $reply
 }
 
 function Stop-Started {
@@ -209,18 +243,21 @@ function Stop-Started {
 function Port-Listeners { @(Get-NetTCPConnection -LocalPort 5092 -State Listen -ErrorAction SilentlyContinue) }
 
 function Move-ModelsAside {
-    if (Test-Path $Aside) { throw "$Aside is left from an earlier run; rename it back to $Models first." }
-    if (Test-Path $Models) { Rename-Item -LiteralPath $Models -NewName (Split-Path -Leaf $Aside) }
+    if (Test-Path $Aside) { throw "$Aside is left from an earlier run; check it and rename it back to $Models first." }
+    if (-not (Test-Path $Models)) { New-Item -ItemType Directory -Path $Models | Out-Null }
+    Rename-Item -LiteralPath $Models -NewName (Split-Path -Leaf $Aside)
+    $script:ModelsMoved = $true
     Say "  (moved the models folder aside to $Aside)" DarkGray
 }
 
 function Restore-Models {
-    if (-not (Test-Path $Aside)) { return }
+    if (-not $script:ModelsMoved) { return }
     if (Test-Path $Models) {
         Remove-Item -LiteralPath $Models -Recurse -Force
         Say '  (deleted the test download)' DarkGray
     }
     Rename-Item -LiteralPath $Aside -NewName (Split-Path -Leaf $Models)
+    $script:ModelsMoved = $false
     Say '  (put the models folder back)' DarkGray
 }
 
@@ -232,8 +269,9 @@ function Without-Model([scriptblock] $body) {
 
 # ---------------------------------------------------------------- Microphone access switch in Settings
 
-function Set-DesktopMicrophoneAccess([bool] $on) {
+function Set-DesktopMicrophoneAccess([string] $wanted) {
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $settingsWasOpen = [bool](Get-Process SystemSettings -ErrorAction SilentlyContinue)
     $element = [Windows.Automation.AutomationElement]
     $byId = New-Object Windows.Automation.PropertyCondition $element::AutomationIdProperty, 'SystemSettings_CapabilityAccess_Microphone_ClassicGlobal_ToggleSwitch'
     Start-Process 'ms-settings:privacy-microphone'
@@ -242,13 +280,13 @@ function Set-DesktopMicrophoneAccess([bool] $on) {
     while (-not $switch -and (Get-Date) -lt $deadline)
     if (-not $switch) { throw 'Settings did not show the "Let desktop apps access your microphone" switch.' }
     $toggle = $switch.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-    $wanted = if ($on) { 'On' } else { 'Off' }
-    if ("$($toggle.Current.ToggleState)" -ne $wanted) { $toggle.Toggle() }
+    $before = "$($toggle.Current.ToggleState)"
+    if ($before -ne $wanted) { $toggle.Toggle() }
     Start-Sleep -Milliseconds 500
     $now = "$($toggle.Current.ToggleState)"
-    $script:PrivacySwitchOff = $now -eq 'Off'
-    Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force
-    $now -eq $wanted
+    if (-not $settingsWasOpen) { Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force }
+    if ($now -ne $wanted) { throw "the switch is $now, not $wanted." }
+    $before
 }
 
 # ---------------------------------------------------------------- Test files and the GPUs
@@ -297,11 +335,13 @@ function New-TestFiles {
     if (-not (Test-Path ([IO.Path]::ChangeExtension($long, '.txt')))) { New-LongFile $long }
     $tooLong = Join-Path $Work 'eleven-minutes-of-silence.wav'
     if (-not (Test-Path $tooLong)) { Write-Wav $tooLong (New-Object byte[] (32000 * 660)) }
+    $silence = Join-Path $Work 'ten-seconds-of-silence.wav'
+    if (-not (Test-Path $silence)) { Write-Wav $silence (New-Object byte[] (32000 * 10)) }
     $fake = Join-Path $Work 'an-mp3-renamed.wav'
     [IO.File]::WriteAllBytes($fake, [byte[]](0x49, 0x44, 0x33, 0x04, 0, 0, 0, 0, 0, 0x21) + (1..4000 | ForEach-Object { [byte]($_ % 251) }))
     $picture = Join-Path $Work 'a-picture.png'
     [IO.File]::WriteAllBytes($picture, [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='))
-    @{ Long = $long; TooLong = $tooLong; Fake = $fake; Picture = $picture }
+    @{ Long = $long; TooLong = $tooLong; Silence = $silence; Fake = $fake; Picture = $picture }
 }
 
 function Get-Gpus {
@@ -310,7 +350,7 @@ function Get-Gpus {
             [pscustomobject]@{ Name = $Matches[1]; DedicatedMB = [int]$Matches[2] }
         }
     }
-    $discrete = @($listed | Where-Object DedicatedMB -ge 1024 | Sort-Object DedicatedMB -Descending)
+    $discrete = @($listed | Where-Object DedicatedMB -ge 1024)
     [pscustomobject]@{
         Default = $(if ($discrete) { "GPU: $($discrete[0].Name) (D3D12)" } else { 'CPU' })
         Integrated = @($listed | Where-Object DedicatedMB -lt 1024 | ForEach-Object Name)
@@ -319,8 +359,6 @@ function Get-Gpus {
 
 # ---------------------------------------------------------------- Preparation
 
-$previousOutputEncoding = [Console]::OutputEncoding
-[Console]::OutputEncoding = $Utf8
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
 if (-not $SkipBuild) {
@@ -335,10 +373,11 @@ if ($LASTEXITCODE -ne 0) { throw 'The checks tool did not build; run dotnet buil
 $Files = New-TestFiles
 if ($PrepareOnly) {
     $Files.Values | ForEach-Object { Say "  $_" }
-    [Console]::OutputEncoding = $previousOutputEncoding
     return
 }
 if (Port-Listeners) { throw "Something already listens on port 5092; stop it first, so the checks test this build's server." }
+if (-not (Test-Path (Join-Path $Models $ModelFile))) { throw "The steps that transcribe need the model in $Models; run parakeet-runtime download first." }
+if (Test-Path $Aside) { throw "$Aside is left from an earlier run; check it and rename it back to $Models first." }
 $Gpus = Get-Gpus
 $en = 'en-01.wav'
 $pl = 'pl-01.wav'
@@ -347,7 +386,9 @@ Say "ParakeetRuntime.Net $Version acceptance. Results go to:" White
 Say "  $Results"
 Say 'Ctrl+C here stops it and puts everything back.'
 
+$previousOutputEncoding = [Console]::OutputEncoding
 try {
+    [Console]::OutputEncoding = $Utf8
     # ---------------------------------------------------------------- 1 Microphone
     if ($NoSpeech) {
         Skip-Step '1.1' 'Record English speech' '-NoSpeech'
@@ -364,31 +405,37 @@ try {
     Step '1.3' 'The microphone disappears while recording' {
         try {
             $run = Invoke-Exe @('record') {
-                Start-Sleep -Seconds 2
-                & $Checks microphones hide $HiddenMicrophones
+                Start-Sleep -Seconds 3
+                Use-Microphones hide
                 Start-Sleep -Seconds 1
             }
         }
-        finally { & $Checks microphones restore $HiddenMicrophones }
+        finally { Use-Microphones restore }
         Check-Failure $run 'The microphone stopped working: The microphone was unplugged or turned off.'
     }
     Step '1.4' 'Microphone access off for desktop apps' {
-        Check (Set-DesktopMicrophoneAccess $false) 'turned off "Let desktop apps access your microphone"'
+        $script:PrivacySwitchToRestore = Set-DesktopMicrophoneAccess 'Off'
+        Check $true "turned off ""Let desktop apps access your microphone"" (it was $script:PrivacySwitchToRestore)"
         try { $run = Invoke-Exe @('record') { Start-Sleep -Seconds 2 } }
-        finally { Check (Set-DesktopMicrophoneAccess $true) 'turned the switch back on' }
+        finally {
+            [void](Set-DesktopMicrophoneAccess $script:PrivacySwitchToRestore)
+            Check $true "put the switch back to $script:PrivacySwitchToRestore"
+            $script:PrivacySwitchToRestore = $null
+        }
         Check-Failure $run 'Settings > Privacy & security > Microphone'
     }
     Step '1.5' 'No microphone at all' {
-        & $Checks microphones hide $HiddenMicrophones
+        Use-Microphones hide
         try { $run = Invoke-Exe @('record') { Start-Sleep -Seconds 2 } }
-        finally { & $Checks microphones restore $HiddenMicrophones }
+        finally { Use-Microphones restore }
         Check-Failure $run 'Windows has no microphone to record from.'
     }
-    Step '1.6' 'Three seconds of silence' {
+    Step '1.6' 'Silence' {
         $run = Invoke-Exe @('record') { Start-Sleep -Seconds 3 }
-        Check ($run.Code -eq 0) "record exited with $($run.Code)"
-        $words = @($run.Out -split '\s+' | Where-Object { $_ }).Count
-        Check ($words -le 3) "it wrote $words word(s): ""$($run.Out)"""
+        Check ($run.Code -eq 0) "a 3-second recording exited with $($run.Code) and heard: ""$($run.Out)"""
+        $silent = Invoke-Exe @('transcribe', $Files.Silence)
+        $words = @($silent.Out -split '\s+' | Where-Object { $_ }).Count
+        Check ($silent.Code -eq 0 -and $words -le 3) "10 s of digital silence gave $words word(s): ""$($silent.Out)"""
     }
 
     # ---------------------------------------------------------------- 2 Exe commands
@@ -426,16 +473,14 @@ try {
     }
     Step '2.7' 'Ctrl+C during download leaves no .part file' {
         Without-Model {
-            $run = Invoke-Checks @('interrupt', '--after-output', 'Downloading the speech model: 1%', '--', $Exe, 'download')
-            $run.Lines | ForEach-Object { Say "    $_" DarkGray }
-            Check ($run.Code -eq 0) 'Ctrl+C reached the download after it started'
-            Check (($run.Lines -join "`n").Contains('Cancelled.')) 'it printed "Cancelled."'
-            $parts = @(Get-ChildItem $Models -Filter '*.part' -ErrorAction SilentlyContinue)
-            Check ($parts.Count -eq 0) "no .part file left$(if ($parts) { ": $($parts.Name -join ', ')" })"
+            Check-Interrupted @('download') 'Downloading the speech model: 1%' 1 'Cancelled.'
+            $left = @(Get-ChildItem $Models -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*.part' -or $_.Name -eq $ModelFile })
+            Check ($left.Count -eq 0) "no partial or finished model left$(if ($left) { ": $($left.Name -join ', ')" })"
         }
     }
     Step '2.8' 'Polish letters through stdout' {
         $run = Invoke-Exe @('transcribe', (Clip $pl))
+        Check ($run.Code -eq 0) "exit code $($run.Code)"
         Check-Transcript (Reference $pl) $run.Out $MostWordErrors.Polish $pl
         Check ($run.Out -match $PolishLetters -and -not $run.Out.Contains([char]0xFFFD)) "the UTF-8 output has Polish letters and no broken characters: ""$($run.Out)"""
     }
@@ -443,13 +488,13 @@ try {
     # ---------------------------------------------------------------- 3 HTTP server
     Step '3.1' 'curl gets JSON with text and duration' {
         Ensure-Server | Out-Null
-        $reply = (& curl.exe -s -F "file=@$(Clip $en)" "$Origin/v1/audio/transcriptions") | ConvertFrom-Json
+        $reply = Invoke-Curl @('-F', "file=@$(Clip $en)", "$Origin/v1/audio/transcriptions") | ConvertFrom-Json
         Check-Transcript (Reference $en) $reply.text $MostWordErrors.Clip 'text'
         Check ([math]::Abs($reply.duration - 6.54) -lt 0.1) "duration $($reply.duration) s"
     }
     Step '3.2' 'response_format=text' {
         Ensure-Server | Out-Null
-        $reply = (& curl.exe -s -F "file=@$(Clip $en)" -F response_format=text "$Origin/v1/audio/transcriptions" | Out-String).Trim()
+        $reply = Invoke-Curl @('-F', "file=@$(Clip $en)", '-F', 'response_format=text', "$Origin/v1/audio/transcriptions")
         Check (-not $reply.StartsWith('{')) "plain text, not JSON: ""$reply"""
         Check-Transcript (Reference $en) $reply $MostWordErrors.Clip 'text'
     }
@@ -460,7 +505,7 @@ try {
     }
     Step '3.4' 'An OpenAI-style request' {
         Ensure-Server | Out-Null
-        $reply = (& curl.exe -s -F "file=@$(Clip $en)" -F model=whisper-1 -F language=en -F temperature=0 "$Origin/v1/audio/transcriptions") | ConvertFrom-Json
+        $reply = Invoke-Curl @('-F', "file=@$(Clip $en)", '-F', 'model=whisper-1', '-F', 'language=en', '-F', 'temperature=0', "$Origin/v1/audio/transcriptions") | ConvertFrom-Json
         Check-Transcript (Reference $en) $reply.text $MostWordErrors.Clip 'the extra OpenAI fields are ignored and the text comes back'
     }
     Stop-Started
@@ -469,7 +514,7 @@ try {
             $console = Join-Path $Work 'serve-without-model.txt'
             Start-Exe @('serve', '--no-browser') $console | Out-Null
             [void](Wait-Health -AnyAnswer)
-            $health = (& curl.exe -s "$Origin/health") | ConvertFrom-Json
+            $health = (& curl.exe -s --max-time 10 "$Origin/health") | ConvertFrom-Json
             Check ($health.status -eq 'no-model') "status is $($health.status)"
             Check ($health.model.source -match '^https://' -and $health.model.bytes -gt 0 -and $health.model.folder -eq $Models) "the JSON gives $($health.model.bytes) bytes from $($health.model.source) into $($health.model.folder)"
             Start-Sleep -Seconds 1
@@ -479,16 +524,14 @@ try {
         }
     }
     Step '3.6' 'Ctrl+C stops the server and frees the port' {
-        $run = Invoke-Checks @('interrupt', '--after-output', 'Serving on', '--', $Exe, 'serve', '--no-browser')
-        $run.Lines | ForEach-Object { Say "    $_" DarkGray }
-        Check ($run.Code -eq 0) 'Ctrl+C reached the server'
-        Check (($run.Lines -join "`n").Contains('Stopped.')) 'it printed "Stopped."'
+        Check-Interrupted @('serve', '--no-browser') 'Serving on' 0 'Stopped.'
         Check (-not (Port-Listeners)) 'port 5092 is free'
     }
 
     # ---------------------------------------------------------------- 4 Page
     $edge = @('page', 'msedge', $Audio)
     $firefox = @('page', 'firefox', $Audio)
+    $badFiles = @('bad-files', 'en-03.wav', $Files.Fake, 'This is not a WAV file', $Files.TooLong, 'longer than 10 minutes', $Files.Picture, 'This is not a WAV file')
     Step '4.1' 'Double-click opens the page; --no-browser does not' {
         Start-Exe @('serve', '--no-browser') | Out-Null
         [void](Wait-Health)
@@ -507,7 +550,7 @@ try {
     Step '4.4' 'Choose file with the keyboard only' { Ensure-Server | Out-Null; Check-Tool 'the page' ($edge + @('keyboard', 'en-02.wav')) }
     Step '4.5' 'Bad files' {
         Ensure-Server | Out-Null
-        Check-Tool 'the page' ($edge + @('bad-files', 'en-03.wav', $Files.Fake, $Files.TooLong, $Files.Picture))
+        Check-Tool 'the page' ($edge + $badFiles)
     }
     Step '4.6' 'Copy the curl line and run it' { Ensure-Server | Out-Null; Check-Tool 'the page' ($edge + @('curl-line', $en)) }
     Stop-Started
@@ -531,7 +574,7 @@ try {
         Check-Tool 'Firefox' ($firefox + @('ready', $Version, $Gpus.Default))
         Check-Tool 'Firefox' ($firefox + @('drop', $en))
         Check-Tool 'Firefox' ($firefox + @('keyboard', 'en-02.wav'))
-        Check-Tool 'Firefox' ($firefox + @('bad-files', 'en-03.wav', $Files.Fake, $Files.TooLong, $Files.Picture))
+        Check-Tool 'Firefox' ($firefox + $badFiles)
         Check-Tool 'Firefox' ($firefox + @('curl-line', $en))
         Check-Tool 'Firefox' ($firefox + @('phone', 'en-04.wav'))
     }
@@ -553,8 +596,16 @@ try {
         & dotnet new console -f net10.0 -o $app 2>&1 | Out-Null
         $project = Join-Path $app 'package-app.csproj'
         (Get-Content $project -Raw) -replace '<TargetFramework>net10.0</TargetFramework>', '<TargetFramework>net10.0-windows</TargetFramework>' | Set-Content $project -Encoding UTF8
-        "<configuration><packageSources><clear /><add key=""release"" value=""$Release"" /><add key=""nuget.org"" value=""https://api.nuget.org/v3/index.json"" /></packageSources></configuration>" |
-            Set-Content (Join-Path $app 'nuget.config') -Encoding UTF8
+        $releaseFolder = [Security.SecurityElement]::Escape($Release)
+        @"
+<configuration>
+  <packageSources><clear /><add key="release" value="$releaseFolder" /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources>
+  <packageSourceMapping>
+    <packageSource key="release"><package pattern="ParakeetRuntime.Net*" /></packageSource>
+    <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>
+"@ | Set-Content (Join-Path $app 'nuget.config') -Encoding UTF8
         @"
 using ParakeetRuntime.Net.Models;
 
@@ -566,11 +617,13 @@ Console.WriteLine(text);
 "@ | Set-Content (Join-Path $app 'Program.cs') -Encoding UTF8
         $previousCache = $env:NUGET_PACKAGES
         $env:NUGET_PACKAGES = Join-Path $Work 'nuget-cache'
+        if (Test-Path $env:NUGET_PACKAGES) { Remove-Item $env:NUGET_PACKAGES -Recurse -Force }
         Push-Location $app
         try {
             & dotnet add package ParakeetRuntime.Net --version $Version 2>&1 | Out-Null
             Check ($LASTEXITCODE -eq 0) "dotnet add package ParakeetRuntime.Net $Version from the release folder"
             $printed = @(& dotnet run | ForEach-Object { "$_" })
+            Check ($LASTEXITCODE -eq 0) "the sample app exited with $LASTEXITCODE"
             Check-Transcript (Reference $en) $printed[-1] $MostWordErrors.Clip 'the README sample prints the clip''s text'
         }
         finally { Pop-Location; $env:NUGET_PACKAGES = $previousCache }
@@ -589,14 +642,22 @@ Console.WriteLine(text);
     }
 }
 finally {
-    Stop-Started
-    Restore-Models
-    if (Test-Path $HiddenMicrophones) { & $Checks microphones restore $HiddenMicrophones | Out-Null }
-    if ($script:PrivacySwitchOff) { [void](Set-DesktopMicrophoneAccess $true) }
+    foreach ($cleanup in @(
+            { Stop-Started },
+            { Restore-Models },
+            { if (Test-Path $HiddenMicrophones) { & $Checks microphones restore $HiddenMicrophones | Out-Host } },
+            { if ($script:PrivacySwitchToRestore) { [void](Set-DesktopMicrophoneAccess $script:PrivacySwitchToRestore) } })) {
+        try { & $cleanup } catch { Say "Could not put something back: $($_.Exception.Message)" Red }
+    }
     [Console]::OutputEncoding = $previousOutputEncoding
+    $complete = $script:Passed -eq $StepIds.Count
     Write-Host ''
     Say "Done: $script:Passed passed, $script:Failed failed, $script:Skipped skipped. Results: $Results" White
-    if ($script:Failed -eq 0 -and $script:Passed -gt 0) {
-        Say "Next, once .github/release-notes/v$Version.md is on master: git tag -a v$Version -m ""ParakeetRuntime.Net $Version""; git push origin v$Version" White
+    if ($complete) {
+        Say "Every step passed. Next, once .github/release-notes/v$Version.md is on master: git tag -a v$Version -m ""ParakeetRuntime.Net $Version""; git push origin v$Version" White
+    }
+    elseif ($script:Failed -eq 0) {
+        Say 'Not every step ran; a release needs one run in which all of them pass.' Yellow
     }
 }
+if ($script:Failed -gt 0) { exit 1 }

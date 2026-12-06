@@ -12,16 +12,21 @@ internal static class Microphones
 
     public static int Hide(string stateFile)
     {
-        if (File.Exists(stateFile))
-            Restore(stateFile);
+        if (File.Exists(stateFile) && Restore(stateFile) != 0)
+            return 1;
         var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
         var state = new HiddenMicrophones(ActiveCaptureIds(enumerator), Roles.Select(role => DefaultCaptureId(enumerator, role)).ToArray());
-        File.WriteAllText(stateFile, JsonSerializer.Serialize(state));
+        if (state.Hidden.Length == 0)
+        {
+            Console.WriteLine("Windows has no active microphone to hide.");
+            return 1;
+        }
+        File.WriteAllText($"{stateFile}.new", JsonSerializer.Serialize(state));
+        File.Move($"{stateFile}.new", stateFile, overwrite: true);
         var policy = (IPolicyConfig)new PolicyConfigClient();
-        foreach (var id in state.Hidden)
-            Marshal.ThrowExceptionForHR(policy.SetEndpointVisibility(id, 0));
-        Console.WriteLine($"Hid {state.Hidden.Length} microphone endpoint(s).");
-        return 0;
+        var failed = state.Hidden.Count(id => policy.SetEndpointVisibility(id, 0) != 0);
+        Console.WriteLine($"Hid {state.Hidden.Length - failed} of {state.Hidden.Length} microphone endpoint(s).");
+        return failed == 0 ? 0 : 1;
     }
 
     public static int Restore(string stateFile)
@@ -30,20 +35,19 @@ internal static class Microphones
             return 0;
         var state = JsonSerializer.Deserialize<HiddenMicrophones>(File.ReadAllText(stateFile))!;
         var policy = (IPolicyConfig)new PolicyConfigClient();
-        foreach (var id in state.Hidden)
-            Marshal.ThrowExceptionForHR(policy.SetEndpointVisibility(id, 1));
-        for (var role = 0; role < state.Defaults.Length; role++)
-            SetDefault(policy, state.Defaults[role], role);
+        var failures = state.Hidden.Where(id => policy.SetEndpointVisibility(id, 1) != 0).ToList();
+        failures.AddRange(Roles.Where(role => !SetDefault(policy, state.Defaults[role], role)).Select(role => $"default for role {role}"));
+        if (failures.Count > 0)
+        {
+            Console.WriteLine($"Could not restore: {string.Join(", ", failures)}. {stateFile} keeps what to restore.");
+            return 1;
+        }
         File.Delete(stateFile);
         Console.WriteLine($"Showed {state.Hidden.Length} microphone endpoint(s) again.");
         return 0;
     }
 
-    private static void SetDefault(IPolicyConfig policy, string? id, int role)
-    {
-        if (id is not null)
-            Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(id, role));
-    }
+    private static bool SetDefault(IPolicyConfig policy, string? id, int role) => id is null || policy.SetDefaultEndpoint(id, role) == 0;
 
     private static string[] ActiveCaptureIds(IMMDeviceEnumerator enumerator)
     {

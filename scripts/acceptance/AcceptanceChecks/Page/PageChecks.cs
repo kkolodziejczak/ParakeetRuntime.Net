@@ -113,16 +113,15 @@ internal static partial class PageChecks
         return -1;
     }
 
-    private static async Task BadFilesAsync(PageSession session, Clips clips, string good, string[] badFiles, Report report)
+    private static async Task BadFilesAsync(PageSession session, Clips clips, string good, string[] badFilesAndMessages, Report report)
     {
         await session.WaitReadyAsync();
-        foreach (var bad in badFiles)
+        foreach (var bad in badFilesAndMessages.Chunk(2))
         {
-            await session.DropAsync(bad);
-            await session.WaitTranscribedAsync(Path.GetFileName(bad));
+            await session.DropAsync(bad[0]);
+            await session.WaitTranscribedAsync(Path.GetFileName(bad[0]));
             var error = await session.ErrorAsync();
-            report.Check(error is { Length: > 0 } && error != PageSession.NotAnswering && !error.StartsWith("The server answered", StringComparison.Ordinal),
-                $"{Path.GetFileName(bad)}: red box \"{error}\"");
+            report.Check(error?.Contains(bad[1], StringComparison.Ordinal) == true, $"{Path.GetFileName(bad[0])}: red box \"{error}\"");
         }
         await session.DropAsync(clips.PathOf(good));
         await session.WaitTranscribedAsync(good);
@@ -134,12 +133,13 @@ internal static partial class PageChecks
         await session.WaitReadyAsync();
         var command = await session.TextAsync("command");
         await CheckCopyAsync(session, "copy-command", command, report);
-        var reply = RunInFolder(command.Replace("speech.wav", file, StringComparison.Ordinal), clips.Folder);
-        report.Note($"{command} -> {reply}");
-        clips.CheckTranscript(report, file, JsonDocument.Parse(reply).RootElement.GetProperty("text").GetString() ?? "");
+        var (exit, reply) = RunInFolder(command.Replace("speech.wav", file, StringComparison.Ordinal), clips.Folder);
+        report.Check(exit == 0, $"{command} exited with {exit}: {reply}");
+        if (exit == 0)
+            clips.CheckTranscript(report, file, JsonDocument.Parse(reply).RootElement.GetProperty("text").GetString() ?? "");
     }
 
-    private static string RunInFolder(string commandLine, string folder)
+    private static (int Exit, string Output) RunInFolder(string commandLine, string folder)
     {
         var words = commandLine.Split(' ');
         var start = new ProcessStartInfo(words[0], words[1..]) { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
@@ -148,7 +148,7 @@ internal static partial class PageChecks
         var output = process.StandardOutput.ReadToEnd();
         _ = progressMeter.Result;
         process.WaitForExit();
-        return output;
+        return (process.ExitCode, output);
     }
 
     private static async Task ModelMissingAsync(PageSession session, string folder, Report report)
@@ -168,7 +168,7 @@ internal static partial class PageChecks
     {
         await session.Page.ClickAsync("#download");
         var before = await ProgressAsync(session, 1);
-        report.Check(before >= 1, $"the bar moved to {before}%");
+        report.Check(before is >= 1 and <= 100, before <= 100 ? $"the bar moved to {before}%" : "the download finished before the bar was seen");
         await session.ReloadAsync();
         var after = await ProgressAsync(session, before);
         report.Check(after >= before, after > 100 ? "after a reload the download had already finished" : $"after a reload the bar shows {after}% (was {before}%)");
@@ -201,7 +201,7 @@ internal static partial class PageChecks
             server.Kill(entireProcessTree: true);
         await session.DropAsync(wav);
         await session.Page.WaitForFunctionAsync("text => document.getElementById('error-text').textContent === text", PageSession.NotAnswering);
-        report.Check(true, $"the red box says \"{PageSession.NotAnswering}\"");
+        report.Check(await session.ErrorAsync() == PageSession.NotAnswering, $"the red box shows \"{PageSession.NotAnswering}\"");
         await session.Page.WaitForFunctionAsync("() => document.getElementById('status').textContent === 'Not answering'");
         report.Check(true, "the pill reads \"Not answering\"");
     }
