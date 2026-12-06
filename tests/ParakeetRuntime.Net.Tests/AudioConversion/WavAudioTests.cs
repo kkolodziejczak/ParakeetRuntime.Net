@@ -253,6 +253,7 @@ public sealed class WavAudioTests
     public void A_file_cut_off_inside_its_audio_is_rejected_instead_of_returning_part_of_it()
     {
         var wav = Wav(Pcm, 16, 1, 16_000, PcmBytes16(new short[16_000]));
+        using var culture = new CommaDecimalCulture();
 
         Rejected(wav[..(wav.Length / 2)], "ends after 0.5 of 1.0 seconds of audio");
     }
@@ -273,9 +274,10 @@ public sealed class WavAudioTests
     public void Audio_declared_longer_than_the_limit_is_rejected_before_it_is_read()
     {
         var wav = Wav(Pcm, 16, 1, 16_000, PcmBytes16(new short[16_001]));
+        using var culture = new CommaDecimalCulture();
 
         var error = Assert.Throws<InvalidDataException>(() => WavAudio.Read16KhzMono(new MemoryStream(wav), TimeSpan.FromSeconds(1)));
-        Assert.Contains("longer than", error.Message);
+        Assert.Contains("longer than 0.02 minutes", error.Message);
     }
 
     [Fact]

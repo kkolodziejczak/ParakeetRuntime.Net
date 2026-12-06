@@ -1,3 +1,4 @@
+using System.Globalization;
 using ParakeetRuntime.Net.Cli.Commands;
 using ParakeetRuntime.Net.Models;
 using ParakeetRuntime.Net.Testing;
@@ -117,11 +118,13 @@ public sealed class ConsoleCommandsTests : IDisposable
     [InlineData("record")]
     public async Task Without_the_model_a_command_says_how_to_download_it(params string[] args)
     {
+        using var culture = new CommaDecimalCulture();
+
         var exit = await Run(MissingModel, "\n", args);
 
         Assert.Equal(1, exit);
         Assert.Contains("parakeet-runtime download", errors.ToString());
-        Assert.Contains(SpeechModel.Parakeet.Source.ToString(), errors.ToString());
+        Assert.Contains($"It downloads {SpeechModel.Parakeet.Bytes.ToString("N0", CultureInfo.InvariantCulture)} bytes from {SpeechModel.Parakeet.Source}", errors.ToString());
         Assert.Empty(output.ToString());
     }
 
@@ -267,6 +270,7 @@ public sealed class ConsoleCommandsTests : IDisposable
     public async Task Record_records_until_Enter_and_prints_what_it_heard()
     {
         var model = new FakeSpeechModel { Otherwise = "Hello there." };
+        using var culture = new CommaDecimalCulture();
 
         var exit = await Run(model, "\n", "record", "--device", "cpu");
 
