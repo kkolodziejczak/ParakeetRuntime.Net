@@ -16,17 +16,23 @@ internal static partial class ConsoleInterrupt
         using var report = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         using var child = StartWithoutWindow(exe, arguments);
         var output = new CapturedOutput(child);
-        var ready = output.WaitFor(readyText, ReadyTimeout);
-        if (ready)
-            PressCtrlC(child.Id);
-        var exited = child.WaitForExit(ExitTimeout);
-        if (!exited)
-            child.Kill(entireProcessTree: true);
-        child.WaitForExit();
-        report.Write(output.Text);
+        var delivered = false;
+        var exited = false;
+        try
+        {
+            delivered = output.WaitFor(readyText, ReadyTimeout) && PressCtrlC(child.Id);
+            exited = delivered && child.WaitForExit(ExitTimeout);
+        }
+        finally
+        {
+            if (!child.HasExited)
+                child.Kill(entireProcessTree: true);
+            child.WaitForExit();
+        }
+        report.Write(output.Finished());
         report.WriteLine();
-        report.WriteLine($"ready={ready} stopped-by-ctrl-c={ready && exited} exit={child.ExitCode}");
-        return ready && exited ? 0 : 1;
+        report.WriteLine($"ctrl-c-delivered={delivered} stopped-by-ctrl-c={exited} exit={child.ExitCode}");
+        return exited ? 0 : 1;
     }
 
     private static Process StartWithoutWindow(string exe, string[] arguments)
@@ -43,15 +49,18 @@ internal static partial class ConsoleInterrupt
         return Process.Start(start) ?? throw new InvalidOperationException($"{exe} did not start.");
     }
 
-    private static void PressCtrlC(int processId)
+    private static bool PressCtrlC(int processId)
     {
         Thread.Sleep(TimeSpan.FromSeconds(1));
         FreeConsole();
-        if (!AttachConsole((uint)processId))
-            throw new InvalidOperationException($"Could not attach to the console of process {processId}: error {Marshal.GetLastPInvokeError()}.");
-        SetConsoleCtrlHandler(IntPtr.Zero, true);
-        GenerateConsoleCtrlEvent(CtrlCEvent, AllProcessesOnTheConsole);
-        FreeConsole();
+        try
+        {
+            return AttachConsole((uint)processId) && SetConsoleCtrlHandler(IntPtr.Zero, true) && GenerateConsoleCtrlEvent(CtrlCEvent, AllProcessesOnTheConsole);
+        }
+        finally
+        {
+            FreeConsole();
+        }
     }
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
@@ -73,12 +82,9 @@ internal static partial class ConsoleInterrupt
     private sealed class CapturedOutput
     {
         private readonly StringBuilder text = new();
+        private readonly Task copying;
 
-        public CapturedOutput(Process child)
-        {
-            _ = CopyAsync(child.StandardOutput);
-            _ = CopyAsync(child.StandardError);
-        }
+        public CapturedOutput(Process child) => copying = Task.WhenAll(CopyAsync(child.StandardOutput), CopyAsync(child.StandardError));
 
         public string Text
         {
@@ -91,6 +97,12 @@ internal static partial class ConsoleInterrupt
             while (!Text.Contains(expected, StringComparison.Ordinal) && DateTime.UtcNow < deadline)
                 Thread.Sleep(200);
             return Text.Contains(expected, StringComparison.Ordinal);
+        }
+
+        public string Finished()
+        {
+            copying.Wait(TimeSpan.FromSeconds(10));
+            return Text;
         }
 
         private async Task CopyAsync(StreamReader reader)
