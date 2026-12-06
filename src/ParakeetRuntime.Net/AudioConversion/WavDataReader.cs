@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace ParakeetRuntime.Net.AudioConversion;
 
 internal sealed class WavDataReader
@@ -82,7 +84,7 @@ internal sealed class WavDataReader
     }
 
     private InvalidDataException EndsEarly(long declaredFrames) =>
-        WavRejection.Because(WavProblem.Damaged, $"The WAV file ends after {framesRead / (double)format.SampleRate:0.0} of {declaredFrames / (double)format.SampleRate:0.0} seconds of audio.");
+        WavRejection.Because(WavProblem.Damaged, string.Create(CultureInfo.InvariantCulture, $"The WAV file ends after {framesRead / (double)format.SampleRate:0.0} of {declaredFrames / (double)format.SampleRate:0.0} seconds of audio."));
 
     private static InvalidDataException EndsInsideASampleFrame() =>
         WavRejection.Because(WavProblem.Damaged, "The WAV audio ends inside a sample frame.");

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
@@ -40,7 +41,7 @@ internal sealed class TranscriptionFormReader(UploadLimits limits, CancellationT
         }
         catch (BadHttpRequestException tooLarge) when (tooLarge.StatusCode == StatusCodes.Status413PayloadTooLarge)
         {
-            throw new RefusedRequest(StatusCodes.Status413PayloadTooLarge, "too-large", $"Uploads are limited to {limits.ByteLimit:N0} bytes.");
+            throw new RefusedRequest(StatusCodes.Status413PayloadTooLarge, "too-large", string.Create(CultureInfo.InvariantCulture, $"Uploads are limited to {limits.ByteLimit:N0} bytes."));
         }
         catch (Exception malformed) when (IsMalformedBody(malformed))
         {

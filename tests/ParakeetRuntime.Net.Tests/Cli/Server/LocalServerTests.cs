@@ -401,7 +401,7 @@ public sealed class LocalServerTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
         Assert.Equal("too-large", ErrorCode(reply));
-        Assert.NotEmpty(ErrorMessage(reply));
+        Assert.Equal("Uploads are limited to 65,536 bytes.", ErrorMessage(reply));
     }
 
     [Fact]

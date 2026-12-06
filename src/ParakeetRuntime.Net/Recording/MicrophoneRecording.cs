@@ -1,3 +1,4 @@
+using System.Globalization;
 using ParakeetRuntime.Net.AudioConversion;
 
 namespace ParakeetRuntime.Net.Recording;
@@ -36,7 +37,7 @@ public sealed class MicrophoneRecording : IMicrophoneRecording
         {
             DropTheAudio();
             stopRequested.Set();
-            throw new IOException($"The microphone did not start within {patience.TotalSeconds:0.#} seconds.");
+            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"The microphone did not start within {patience.TotalSeconds:0.#} seconds."));
         }
     }
 
@@ -68,7 +69,7 @@ public sealed class MicrophoneRecording : IMicrophoneRecording
             ObjectDisposedException.ThrowIf(disposed, this);
         stopRequested.Set();
         if (!captureThread.Join(patience))
-            throw new IOException($"The microphone did not stop within {patience.TotalSeconds:0.#} seconds.");
+            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"The microphone did not stop within {patience.TotalSeconds:0.#} seconds."));
         if (failure is not null)
             throw new IOException($"The microphone stopped working: {failure.Message}", failure);
         lock (gate)

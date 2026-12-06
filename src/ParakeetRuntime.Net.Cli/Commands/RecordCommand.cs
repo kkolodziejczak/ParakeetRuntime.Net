@@ -1,3 +1,4 @@
+using System.Globalization;
 using ParakeetRuntime.Net.Models;
 using ParakeetRuntime.Net.Recording;
 using ParakeetRuntime.Net.Transcription;
@@ -16,7 +17,7 @@ internal static class RecordCommand
             var loading = model.LoadAsync(options, cancellationToken);
             var samples = await RecordUntilEnterAsync(recording, loading, input, errors, cancellationToken);
             using var engine = await loading;
-            errors.WriteLine($"Transcribing {samples.Length / 16_000.0:0.0} s on {engine.Backend}.");
+            errors.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Transcribing {samples.Length / 16_000.0:0.0} s on {engine.Backend}."));
             output.WriteLine(await engine.TranscribeAsync(samples, cancellationToken));
             return ExitCodes.Done;
         }
