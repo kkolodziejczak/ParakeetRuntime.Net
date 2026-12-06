@@ -15,7 +15,7 @@ Repository-specific guidance. Inspect the current code and scripts before acting
 | `scripts/Run-Matrix.ps1` | The full speed matrix against NeMo-Speech.cpp, one run at a time, through `parakeet-runtime.exe --corpus`. |
 | `scripts/Build-Release.ps1` | Builds the unsigned release files into `artifacts\release\<version>`. |
 | `scripts/Test-ReleaseArtifacts.ps1` | Checks those files, and their signatures when given a thumbprint. |
-| `scripts/acceptance/` | The owner's manual acceptance wizard for a release build, with eight FLEURS clips (the only audio in the repository). |
+| `scripts/acceptance/` | The acceptance run for a release build (`Start-Acceptance.ps1`), its checks tool on Playwright (`AcceptanceChecks/`, outside the solution), and eight FLEURS clips (the only audio in the repository). |
 | `Directory.Build.props` | Shared settings: target framework, version, embedded PDBs, package metadata. |
 
 The library has no Windows SDK projection: the engine reaches Windows only through P/Invoke into
@@ -117,9 +117,11 @@ dotnet test ParakeetRuntime.Net.slnx --configuration Release
 
 ## Releasing (maintainer only)
 
-1. The owner runs `.\scripts\acceptance\Start-Acceptance.ps1 -Version X.Y.Z` (see its
-   [README](scripts/acceptance/README.md)) in their own terminal; every step must pass. Start it for them
-   in its own window like the approval script below, then read `artifacts\acceptance\X.Y.Z\results-*.md`.
+1. Run `.\scripts\acceptance\Start-Acceptance.ps1 -Version X.Y.Z` (see its
+   [README](scripts/acceptance/README.md)); every step must pass. It decides every verdict itself; only
+   steps 1.1 and 1.2 need the owner, to read two sentences aloud. Start it for them in its own window like
+   the approval script below, then read `artifacts\acceptance\X.Y.Z\results-*.md`. When you re-run steps
+   after a fix, pass `-NoSpeech` and run it yourself.
 2. Add `.github/release-notes/vX.Y.Z.md` (see the [README there](.github/release-notes/README.md))
    on `master`.
 3. Push the tag `vX.Y.Z`. `release.yml` tests and builds, then waits for signing.

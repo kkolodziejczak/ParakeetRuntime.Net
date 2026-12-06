@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>acceptance-checks</AssemblyName>
+    <RootNamespace>ParakeetRuntime.Net.Acceptance</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Playwright" Version="1.65.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\..\src\ParakeetRuntime.Net.Cli\Benchmarks\Corpus\Wer.cs" Link="Wer.cs" />
+  </ItemGroup>
+
+</Project>
