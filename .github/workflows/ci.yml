@@ -31,6 +31,10 @@ jobs:
         shell: pwsh
         run: dotnet test ParakeetRuntime.Net.slnx --configuration Release
 
+      - name: Build the acceptance checks tool
+        shell: pwsh
+        run: dotnet build scripts/acceptance/AcceptanceChecks --configuration Release
+
       # Builds the same files a release signs, so a packaging break shows up on the pull request.
       - name: Build and check unsigned release files
         shell: pwsh

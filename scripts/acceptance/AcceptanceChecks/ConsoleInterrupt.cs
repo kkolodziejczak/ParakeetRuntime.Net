@@ -14,13 +14,15 @@ internal static partial class ConsoleInterrupt
     public static int Run(string readyText, string exe, string[] arguments)
     {
         using var report = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+        SetConsoleCtrlHandler(IntPtr.Zero, false);
         using var child = StartWithoutWindow(exe, arguments);
+        using var diesWithThisTool = KillOnCloseJob.Holding(child);
         var output = new CapturedOutput(child);
         var delivered = false;
         var exited = false;
         try
         {
-            delivered = output.WaitFor(readyText, ReadyTimeout) && PressCtrlC(child.Id);
+            delivered = output.WaitFor(readyText, child, ReadyTimeout) && PressCtrlC(child.Id);
             exited = delivered && child.WaitForExit(ExitTimeout);
         }
         finally
@@ -91,10 +93,10 @@ internal static partial class ConsoleInterrupt
             get { lock (text) return text.ToString(); }
         }
 
-        public bool WaitFor(string expected, TimeSpan timeout)
+        public bool WaitFor(string expected, Process child, TimeSpan timeout)
         {
             var deadline = DateTime.UtcNow + timeout;
-            while (!Text.Contains(expected, StringComparison.Ordinal) && DateTime.UtcNow < deadline)
+            while (!Text.Contains(expected, StringComparison.Ordinal) && !child.HasExited && DateTime.UtcNow < deadline)
                 Thread.Sleep(200);
             return Text.Contains(expected, StringComparison.Ordinal);
         }
