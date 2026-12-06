@@ -120,8 +120,9 @@ dotnet test ParakeetRuntime.Net.slnx --configuration Release
 1. Run `.\scripts\acceptance\Start-Acceptance.ps1 -Version X.Y.Z` (see its
    [README](scripts/acceptance/README.md)); every step must pass. It decides every verdict itself; only
    steps 1.1 and 1.2 need the owner, to read two sentences aloud. Start it for them in its own window like
-   the approval script below, then read `artifacts\acceptance\X.Y.Z\results-*.md`. When you re-run steps
-   after a fix, pass `-NoSpeech` and run it yourself.
+   the approval script below, then read `artifacts\acceptance\X.Y.Z\results-*.md`. To check a fix, re-run
+   with `-NoSpeech` yourself; it never prints the tag command, so the release still needs one full run in the
+   owner's window in which every step passes.
 2. Add `.github/release-notes/vX.Y.Z.md` (see the [README there](.github/release-notes/README.md))
    on `master`.
 3. Push the tag `vX.Y.Z`. `release.yml` tests and builds, then waits for signing.

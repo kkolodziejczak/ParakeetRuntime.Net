@@ -9,7 +9,21 @@ internal static partial class PageChecks
 {
     private const int PhoneWidth = 375;
     private const string Edge = "msedge";
+    private const int DownloadDone = 101;
+    private const int PageShowsAnError = -1;
     private static readonly TimeSpan WholeDownload = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan BarMoves = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan CurlLimit = TimeSpan.FromMinutes(2);
+
+    private const string Progress = """
+        starting => {
+          const status = document.getElementById('status').textContent;
+          const bar = document.getElementById('model-bar');
+          if (status.startsWith('Ready') || status.startsWith('Loading')) return 101;
+          if (!bar.hidden) return Number(bar.getAttribute('aria-valuenow'));
+          return starting.includes(status) ? -2 : -1;
+        }
+        """;
 
     public static async Task<int> RunAsync(string browserName, string audioFolder, string[] check)
     {
@@ -21,9 +35,9 @@ internal static partial class PageChecks
             await using var session = await PageSession.OpenAsync(browser, browserName == Edge, check is ["phone", ..] ? PhoneWidth : null);
             await RunCheckAsync(session, new Clips(audioFolder), check, report);
         }
-        catch (PlaywrightException exception)
+        catch (Exception exception)
         {
-            report.Fail(exception.Message.Split('\n')[0]);
+            report.Fail($"the check stopped: {exception.Message.Split('\n')[0]}");
         }
         return report.ExitCode;
     }
@@ -143,12 +157,14 @@ internal static partial class PageChecks
     {
         var words = commandLine.Split(' ');
         var start = new ProcessStartInfo(words[0], words[1..]) { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        using var process = Process.Start(start)!;
-        var progressMeter = process.StandardError.ReadToEndAsync();
-        var output = process.StandardOutput.ReadToEnd();
-        _ = progressMeter.Result;
+        using var process = Process.Start(start) ?? throw new InvalidOperationException($"{words[0]} did not start.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        _ = process.StandardError.ReadToEndAsync();
+        if (process.WaitForExit(CurlLimit))
+            return (process.ExitCode, output.Result);
+        process.Kill(entireProcessTree: true);
         process.WaitForExit();
-        return (process.ExitCode, output);
+        return (-1, $"it did not finish within {CurlLimit.TotalMinutes:0} minutes");
     }
 
     private static async Task ModelMissingAsync(PageSession session, string folder, Report report)
@@ -167,32 +183,33 @@ internal static partial class PageChecks
     private static async Task DownloadFromThePageAsync(PageSession session, Report report)
     {
         await session.Page.ClickAsync("#download");
-        var before = await ProgressAsync(session, 1);
-        report.Check(before is >= 1 and <= 100, before <= 100 ? $"the bar moved to {before}%" : "the download finished before the bar was seen");
+        var before = await ProgressAsync(session, 1, ["Connecting…", "No model"]);
+        report.Check(before is >= 1 and <= 100, $"before a reload the bar showed {await DescribeAsync(session, before)}");
+        if (before == PageShowsAnError)
+            return;
         await session.ReloadAsync();
-        var after = await ProgressAsync(session, before);
-        report.Check(after >= before, after > 100 ? "after a reload the download had already finished" : $"after a reload the bar shows {after}% (was {before}%)");
-        await session.WaitReadyAsync(WholeDownload);
-        report.Check(true, "the page reached Ready after the download");
+        var after = await ProgressAsync(session, 0, ["Connecting…"]);
+        report.Check(after >= before, $"right after the reload the bar showed {await DescribeAsync(session, after)} (was {before}%)");
+        await session.Page.WaitForFunctionAsync("() => /^(Ready|Failed|Not answering)/.test(document.getElementById('status').textContent)", null,
+            new() { Timeout = (float)WholeDownload.TotalMilliseconds });
+        var status = await session.TextAsync("status");
+        report.Check(status.StartsWith("Ready", StringComparison.Ordinal), $"after the download the pill reads \"{status}\" {await session.ErrorAsync()}");
         report.Note($"the pill showed: {string.Join(" -> ", await session.SeenAsync("status"))}");
     }
 
-    private static async Task<int> ProgressAsync(PageSession session, int atLeast)
+    private static async Task<int> ProgressAsync(PageSession session, int atLeast, string[] stillStarting)
     {
-        await session.Page.WaitForFunctionAsync("""
-            least => {
-              const bar = document.getElementById('model-bar');
-              const status = document.getElementById('status').textContent;
-              return (!bar.hidden && Number(bar.getAttribute('aria-valuenow')) >= least) || status.startsWith('Ready') || status.startsWith('Loading');
-            }
-            """, atLeast, new() { Timeout = (float)TimeSpan.FromMinutes(2).TotalMilliseconds });
-        return await session.Page.EvaluateAsync<int>("""
-            () => {
-              const bar = document.getElementById('model-bar');
-              return bar.hidden ? 101 : Number(bar.getAttribute('aria-valuenow'));
-            }
-            """);
+        await session.Page.WaitForFunctionAsync($"([least, starting]) => {{ const shown = ({Progress})(starting); return shown >= least || shown === {PageShowsAnError}; }}",
+            new object[] { atLeast, stillStarting }, new() { Timeout = (float)BarMoves.TotalMilliseconds });
+        return await session.Page.EvaluateAsync<int>(Progress, stillStarting);
     }
+
+    private static async Task<string> DescribeAsync(PageSession session, int progress) => progress switch
+    {
+        DownloadDone => "nothing: the download had already finished",
+        PageShowsAnError => $"nothing: the pill reads \"{await session.TextAsync("status")}\" {await session.ErrorAsync()}",
+        _ => $"{progress}%"
+    };
 
     private static async Task ServerClosedAsync(PageSession session, int processId, string wav, Report report)
     {
@@ -201,6 +218,8 @@ internal static partial class PageChecks
             server.Kill(entireProcessTree: true);
         await session.DropAsync(wav);
         await session.Page.WaitForFunctionAsync("text => document.getElementById('error-text').textContent === text", PageSession.NotAnswering);
+        var name = Path.GetFileName(wav);
+        report.Check((await session.SeenAsync("drop")).Contains($"Transcribing {name}…"), $"the page sent {name} to the stopped server");
         report.Check(await session.ErrorAsync() == PageSession.NotAnswering, $"the red box shows \"{PageSession.NotAnswering}\"");
         await session.Page.WaitForFunctionAsync("() => document.getElementById('status').textContent === 'Not answering'");
         report.Check(true, "the pill reads \"Not answering\"");

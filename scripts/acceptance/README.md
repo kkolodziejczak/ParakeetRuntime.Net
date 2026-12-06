@@ -17,18 +17,21 @@ files already built, `-NoSpeech` skips 1.1 and 1.2 for a run nobody watches, and
 | Steps | How they are checked |
 | --- | --- |
 | 1.1, 1.2 | You read a sentence aloud; the transcript must match it within 40% word errors. |
-| 1.3, 1.5 | Every microphone is hidden from Windows during, or before, a recording (the same switch as disabling it in Sound settings) and shown again. |
+| 1.3, 1.5 | Every capture endpoint, virtual microphones included, is hidden from Windows during, or before, a recording (the same switch as disabling it in Sound settings) and shown again a few seconds later. An app using one, such as a call, loses it meanwhile. |
 | 1.4 | The "Let desktop apps access your microphone" switch in Settings is turned off and on through UI Automation. |
 | 1.6 | A 3-second recording must succeed (what the room said is only logged), and 10 s of digital silence must give at most 3 words. |
 | 2.x, 3.x, 5.x | Exit codes, messages and transcripts against the reference texts in `audio\clips.tsv`; the 6-minute file must come back with at most 1% word errors, so no sentence is missing. |
 | 2.7, 3.6 | The tool sends Ctrl+C to the exe's own console. |
 | 4.1 | A browser window titled "Parakeet Runtime" must appear after a plain start and not after `--no-browser`. The page stays open in your default browser; close that tab afterwards. |
 | 4.2–4.10 | Playwright drives Edge, then Firefox (downloaded once into `%LOCALAPPDATA%\ms-playwright`), headless. |
+| 5.2 | A new console app in its own folder, with its own package cache, gets the package; its SHA-256 must match the one in the release folder. |
 
 Everything it changes is put back, also on Ctrl+C: the models folder it moves aside (a test download of the model
-is deleted), the microphones and their defaults, the privacy switch as it was, and every process it starts. Steps
-2.5 and 4.7 download the model (714 MB each). It exits with 1 when a step fails, and prints the tag command only
-after a run in which every step passed.
+is deleted), the microphones and their defaults, the privacy switch as it was, and every process it starts. What
+the microphones and the switch were is kept in `%LOCALAPPDATA%\ParakeetRuntime.Acceptance`, so a run that was killed
+is put right by the next one before it starts; only one run at a time is allowed. Steps 2.5 and 4.7 download the
+model (714 MB each). It exits with 1 when a step fails, and prints the tag command only after a run in which every
+step passed.
 
 Before the run: an interactive Windows session (not a service or a remote job without a desktop), the model
 installed (`parakeet-runtime download`), Edge, at least one microphone, nothing on port 5092, no Parakeet Runtime
@@ -36,7 +39,9 @@ tab open in a browser, and no `models.acceptance-aside` folder left from an earl
 
 Not checked: whether Windows Firewall asks anything (the server listening on 127.0.0.1 only, step 3.3, is why it
 shouldn't), and the clipboard's contents in Firefox, which Playwright cannot read there (the button's "Copied" is
-checked; Edge checks the contents). Step 5.1 counts a GPU with less than 1 GB of its own memory as integrated.
+checked; Edge checks the contents). Steps 4.2, 4.10 and 5.1 count a GPU with less than 1 GB of its own memory as
+integrated, while the engine skips adapters that share system memory; on a machine with an integrated GPU that has
+1 GB or more of its own memory, they fail although the engine is right.
 
 ## Audio
 
