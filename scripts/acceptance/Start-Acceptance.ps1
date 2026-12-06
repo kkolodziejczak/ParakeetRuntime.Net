@@ -50,6 +50,7 @@ $Utf8 = New-Object Text.UTF8Encoding $false
 $Clips = Import-Csv -LiteralPath (Join-Path $Audio 'clips.tsv') -Delimiter "`t" -Encoding UTF8
 $MostWordErrors = @{ Clip = 15; Polish = 25; LongFile = 1; ReadAloud = 40 }
 $PolishLetters = '[' + (-join [char[]](0x105, 0x107, 0x119, 0x142, 0x144, 0xF3, 0x15B, 0x17A, 0x17C)) + ']'
+$EasyPolishSentence = "Dzisiaj jest $([char]0x142)adna pogoda, wi$([char]0x119)c id$([char]0x119) na spacer."
 $script:Started = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 $script:Reached = [string]::IsNullOrWhiteSpace($From)
 $script:Passed = 0; $script:Failed = 0; $script:Skipped = 0
@@ -474,7 +475,7 @@ try {
     else {
         Step '1.1' 'Record English speech' { Check-ReadAloud (Reference 'en-03.wav') }
         Step '1.2' 'Record Polish speech' {
-            $run = Check-ReadAloud (Reference $pl)
+            $run = Check-ReadAloud $EasyPolishSentence
             Check ($run.Out -match $PolishLetters) "Polish letters came through: ""$($run.Out)"""
         }
         Say '  Nothing else needs you; the rest runs on its own.' Yellow

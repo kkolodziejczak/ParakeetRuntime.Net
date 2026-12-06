@@ -16,7 +16,7 @@ files already built, `-NoSpeech` skips 1.1 and 1.2 for a run nobody watches, and
 
 | Steps | How they are checked |
 | --- | --- |
-| 1.1, 1.2 | You read a sentence aloud; the transcript must match it within 40% word errors. |
+| 1.1, 1.2 | You read a sentence aloud; the transcript must match it within 40% word errors. 1.1 reads a FLEURS sentence; 1.2 reads an everyday Polish one that is easy to say and must come back with its Polish letters. |
 | 1.3, 1.5 | Every capture endpoint, virtual microphones included, is hidden from Windows during, or before, a recording (the same switch as disabling it in Sound settings) and shown again a few seconds later. An app using one, such as a call, loses it meanwhile. |
 | 1.4 | The "Let desktop apps access your microphone" switch in Settings is turned off and on through UI Automation. |
 | 1.6 | A 3-second recording must succeed (what the room said is only logged), and 10 s of digital silence must give at most 3 words. |
