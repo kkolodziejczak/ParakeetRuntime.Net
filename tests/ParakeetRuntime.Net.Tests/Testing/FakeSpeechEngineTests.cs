@@ -66,6 +66,14 @@ public sealed class FakeSpeechEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task A_WAV_longer_than_ten_minutes_is_accepted_as_the_real_engine_accepts_it()
+    {
+        using var engine = new FakeSpeechEngine { Otherwise = "Long lecture." };
+
+        Assert.Equal("Long lecture.", await engine.TranscribeWavAsync(SilentWav("lecture.wav", seconds: 11 * 60)));
+    }
+
+    [Fact]
     public async Task A_file_that_is_not_WAV_is_refused_as_the_real_engine_refuses_it()
     {
         var mp3 = Path.Combine(folder, "song.wav");

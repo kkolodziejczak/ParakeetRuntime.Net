@@ -5,11 +5,14 @@ namespace ParakeetRuntime.Net.Cli.Server.Transcriptions;
 
 internal static class UploadedWav
 {
+    /// <summary>The page and its uploads stay bounded, unlike the library, so one request cannot hold hours of audio in memory.</summary>
+    private static readonly TimeSpan LongestAudio = TimeSpan.FromMinutes(10);
+
     public static async Task<float[]> DecodeAsync(MemoryStream wav, CancellationToken aborted)
     {
         try
         {
-            return await Task.Run(() => WavAudio.Read16KhzMono(wav, WavAudio.LongestAudio), aborted);
+            return await Task.Run(() => WavAudio.Read16KhzMono(wav, LongestAudio), aborted);
         }
         catch (InvalidDataException rejected)
         {

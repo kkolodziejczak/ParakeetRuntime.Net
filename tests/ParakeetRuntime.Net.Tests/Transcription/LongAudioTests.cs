@@ -202,6 +202,18 @@ public sealed class LongAudioTests
     }
 
     [Fact]
+    public async Task A_WAV_longer_than_ten_minutes_is_transcribed_in_full()
+    {
+        var model = new RecordingModel();
+        using var engine = new SpeechEngine(model);
+        var elevenMinutes = 11 * 60 * 16_000;
+
+        await engine.TranscribeWavAsync(new MemoryStream(WavOf(Noise(elevenMinutes))));
+
+        Assert.Equal(elevenMinutes, model.Pieces.Sum(piece => piece.Length));
+    }
+
+    [Fact]
     public async Task A_missing_WAV_file_is_reported_as_not_found()
     {
         using var engine = new SpeechEngine(new RecordingModel());

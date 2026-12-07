@@ -119,7 +119,7 @@ public sealed class FakeSpeechEngine : ISpeechEngine
 
     private async Task<string> TranscribeStreamAsync(Stream wav, string? wavPath, CancellationToken cancellationToken)
     {
-        var samples = await Task.Run(() => WavAudio.Read16KhzMono(wav, WavAudio.LongestAudio), cancellationToken).ConfigureAwait(false);
+        var samples = await Task.Run(() => WavAudio.Read16KhzMono(wav), cancellationToken).ConfigureAwait(false);
         return await AnswerAsync(new TranscriptionRequest(wavPath, samples), cancellationToken).ConfigureAwait(false);
     }
 

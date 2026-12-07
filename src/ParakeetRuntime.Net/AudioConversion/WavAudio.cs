@@ -2,7 +2,8 @@ namespace ParakeetRuntime.Net.AudioConversion;
 
 internal static class WavAudio
 {
-    public static readonly TimeSpan LongestAudio = TimeSpan.FromMinutes(10);
+    /// <summary>Reads the whole audio, however long; the engine cuts long audio into pieces itself.</summary>
+    public static float[] Read16KhzMono(Stream wav) => Read16KhzMono(wav, TimeSpan.MaxValue);
 
     public static float[] Read16KhzMono(Stream wav, TimeSpan longest)
     {

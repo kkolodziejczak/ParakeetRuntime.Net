@@ -89,7 +89,7 @@ public sealed class SpeechEngine : ISpeechEngine
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false);
 
     /// <summary>
-    /// Transcribes a WAV file of up to 10 minutes. Its audio is converted to 16 kHz mono first, and is then
+    /// Transcribes a WAV file of any length. Its audio is converted to 16 kHz mono first, and is then
     /// transcribed as <see cref="TranscribeAsync"/> does.
     /// </summary>
     /// <param name="path">The WAV file: PCM at 8, 16, 24 or 32 bits or float at 32 or 64 bits, 1 to 8 channels, 8,000 to 192,000 Hz.</param>
@@ -97,7 +97,7 @@ public sealed class SpeechEngine : ISpeechEngine
     /// <returns>The text, with punctuation and capitals as the model writes them.</returns>
     /// <exception cref="FileNotFoundException">There is no file at the path.</exception>
     /// <exception cref="DirectoryNotFoundException">The folder in the path does not exist.</exception>
-    /// <exception cref="InvalidDataException">The file is not a supported WAV file, is damaged, or holds more than 10 minutes of audio. The message says which.</exception>
+    /// <exception cref="InvalidDataException">The file is not a supported WAV file or is damaged. The message says which.</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public async Task<string> TranscribeWavAsync(string path, CancellationToken cancellationToken = default)
@@ -107,18 +107,18 @@ public sealed class SpeechEngine : ISpeechEngine
     }
 
     /// <summary>
-    /// Transcribes a WAV stream of up to 10 minutes, read from its current position to the end of the audio.
+    /// Transcribes a WAV stream of any length, read from its current position to the end of the audio.
     /// The stream need not support seeking, and is left open.
     /// </summary>
     /// <param name="wav">The WAV audio, in the formats <see cref="TranscribeWavAsync(string, CancellationToken)"/> accepts.</param>
     /// <param name="cancellationToken">Cancels the wait for an earlier transcription, and stops between pieces of long audio.</param>
     /// <returns>The text, with punctuation and capitals as the model writes them.</returns>
-    /// <exception cref="InvalidDataException">The stream is not a supported WAV file, is damaged, or holds more than 10 minutes of audio. The message says which.</exception>
+    /// <exception cref="InvalidDataException">The stream is not a supported WAV file or is damaged. The message says which.</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public async Task<string> TranscribeWavAsync(Stream wav, CancellationToken cancellationToken = default)
     {
-        var samples = await Task.Run(() => WavAudio.Read16KhzMono(wav, WavAudio.LongestAudio), cancellationToken).ConfigureAwait(false);
+        var samples = await Task.Run(() => WavAudio.Read16KhzMono(wav), cancellationToken).ConfigureAwait(false);
         return await TranscribeAsync(samples, cancellationToken).ConfigureAwait(false);
     }
 

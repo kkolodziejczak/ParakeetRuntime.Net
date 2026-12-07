@@ -42,7 +42,7 @@ One `SpeechEngine` runs one transcription at a time, and concurrent calls wait t
 
 ## What to expect
 
-`TranscribeWavAsync` accepts WAV files up to 10 minutes long: PCM at 8, 16, 24, or 32 bits, or IEEE float at 32 or 64 bits, with 1 to 8 channels at 8 to 192 kHz. Other formats throw `InvalidDataException` explaining why, so convert MP3 or other containers before passing them in.
+`TranscribeWavAsync` accepts WAV files of any length: PCM at 8, 16, 24, or 32 bits, or IEEE float at 32 or 64 bits, with 1 to 8 channels at 8 to 192 kHz. Other formats throw `InvalidDataException` explaining why, so convert MP3 or other containers before passing them in.
 
 Audio longer than 20 seconds is cut at its quietest points into pieces of 20 seconds or less, and the piece transcripts are joined with a space. We split long audio because the model starts dropping whole sentences when given long inputs in one shot. Silent audio can also come back as a stray word such as `"Yeah."`.
 

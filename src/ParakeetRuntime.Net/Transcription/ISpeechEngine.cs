@@ -26,7 +26,7 @@ public interface ISpeechEngine : IDisposable
     Task<string> TranscribeAsync(float[] samples16KhzMono, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Transcribes a WAV file of up to 10 minutes; see <see cref="SpeechEngine.TranscribeWavAsync(string, CancellationToken)"/>.
+    /// Transcribes a WAV file of any length; see <see cref="SpeechEngine.TranscribeWavAsync(string, CancellationToken)"/>.
     /// </summary>
     /// <param name="path">The WAV file.</param>
     /// <param name="cancellationToken">Cancels the wait for an earlier transcription, and stops between pieces of long audio.</param>
@@ -34,7 +34,7 @@ public interface ISpeechEngine : IDisposable
     Task<string> TranscribeWavAsync(string path, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Transcribes a WAV stream of up to 10 minutes; see <see cref="SpeechEngine.TranscribeWavAsync(Stream, CancellationToken)"/>.
+    /// Transcribes a WAV stream of any length; see <see cref="SpeechEngine.TranscribeWavAsync(Stream, CancellationToken)"/>.
     /// </summary>
     /// <param name="wav">The WAV audio, read from its current position; left open.</param>
     /// <param name="cancellationToken">Cancels the wait for an earlier transcription, and stops between pieces of long audio.</param>
