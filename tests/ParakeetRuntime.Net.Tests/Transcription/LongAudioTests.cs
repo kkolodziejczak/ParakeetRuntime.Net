@@ -214,6 +214,20 @@ public sealed class LongAudioTests
     }
 
     [Fact]
+    public async Task A_WAV_whose_header_claims_hours_it_does_not_hold_is_rejected_as_damaged()
+    {
+        var model = new RecordingModel();
+        using var engine = new SpeechEngine(model);
+        var oneSecond = new byte[16_000 * 2];
+        var wav = new MemoryStream([.. WavAudioTests.WavHeader(1, 16, 1, 16_000, 0xFFFF_FFF0), .. oneSecond]);
+
+        var rejected = await Assert.ThrowsAsync<InvalidDataException>(() => engine.TranscribeWavAsync(wav));
+
+        Assert.Contains("ends after 1.0 of", rejected.Message);
+        Assert.Empty(model.Pieces);
+    }
+
+    [Fact]
     public async Task A_missing_WAV_file_is_reported_as_not_found()
     {
         using var engine = new SpeechEngine(new RecordingModel());

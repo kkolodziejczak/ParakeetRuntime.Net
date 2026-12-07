@@ -8,6 +8,12 @@ internal sealed class ResamplerTo16Khz
     private const double PassbandOfOutputNyquist = 0.94;
     private const int MostFilterPhases = 1024;
     private const int SmallestOutputCapacity = 1024;
+
+    /// <summary>
+    /// Ten minutes of output. A header can declare up to 4 GB of audio that the file does not hold,
+    /// so longer audio grows the output as it is actually read.
+    /// </summary>
+    private const int LargestUpFrontOutput = 10 * 60 * Wav.SampleRate;
     private const int InitialHistoryFrames = 8192;
 
     private readonly int up;
@@ -29,7 +35,7 @@ internal sealed class ResamplerTo16Khz
         up = Wav.SampleRate / divisor;
         down = fromRate / divisor;
         var expectedOutput = expectedInputFrames is { } frames ? frames * up / down : 0;
-        output = new float[Math.Max(SmallestOutputCapacity, expectedOutput)];
+        output = new float[Math.Clamp(expectedOutput, SmallestOutputCapacity, LargestUpFrontOutput)];
         if (fromRate == Wav.SampleRate)
         {
             history = [];
