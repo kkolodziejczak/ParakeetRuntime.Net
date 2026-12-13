@@ -9,11 +9,11 @@ namespace ParakeetRuntime.Net.Tests.Transcription;
 public sealed class DetailedTranscriptionTests
 {
     [Theory]
-    [InlineData(0.1f)]
-    [InlineData(0.001f)]
-    public async Task Maximum_recovers_piece_onsets_over_a_steady_floor_without_shifting_the_recording(float level)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Maximum_recovers_piece_onsets_without_shifting_the_recording(bool quietPauses)
     {
-        var audio = Enumerable.Repeat(level, Wav.SampleRate * 45).ToArray();
+        var audio = quietPauses ? AlternatingSpeechAndPauses(45) : Enumerable.Repeat(0.1f, Wav.SampleRate * 45).ToArray();
         using var engine = new SpeechEngine(new OnsetRecognizer());
         var result = await engine.TranscribeDetailedAsync(audio, new(TranscriptionQuality.Maximum));
 

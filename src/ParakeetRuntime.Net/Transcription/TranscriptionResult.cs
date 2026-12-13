@@ -11,7 +11,7 @@ public enum TranscriptionQuality
     /// <summary>Runs one pass first, then retries only low-confidence or suspect regions with two shifted passes.</summary>
     Balanced,
 
-    /// <summary>Votes across three frame offsets. Each offset combines up to three cut schedules, for up to nine decodes per region.</summary>
+    /// <summary>Votes across three frame offsets, using one cut schedule per offset or up to three per offset with persistent background sound.</summary>
     Maximum,
 }
 

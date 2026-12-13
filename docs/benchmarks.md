@@ -1403,3 +1403,51 @@ it is about the same.
   process.
 - English: 117 of 149 transcripts identical to NeMo's on the same GPU; Polish: 142 of 147 identical to
   NeMo's CPU run.
+
+## 2026-12-13 · Frame offsets in Maximum
+
+KRZYSIEK-PC, NVIDIA GeForce RTX 5070 Ti, D3D12, Parakeet TDT 0.6B v3 Q8_0,
+Maximum with WPE. Baseline `d97a104` and the adaptive decoder in `5d74adc`.
+Each entry counts word edits summed over recordings. Scoring lowercases invariantly,
+extracts Unicode words with `[^\W_]+` and uses Levenshtein distance. Numbers are scored as written.
+
+| FLEURS audio | Reference words | Baseline edits | Adaptive edits | Adaptive WER |
+| --- | ---: | ---: | ---: | ---: |
+| Polish dev, 60 s | 2,640 | 151 | 144 | 5.45% |
+| Polish dev, 120 s | 2,509 | 148 | 142 | 5.66% |
+| Polish dev, 60 s with room simulation | 2,640 | 897 | 811 | 30.72% |
+| English dev, 60 s | 3,182 | 173 | 163 | 5.12% |
+| English dev, 120 s | 3,253 | 194 | 183 | 5.63% |
+| Polish test, 111 clean recordings | 14,200 | 987 | 987 | 6.95% |
+| Polish test, same recordings with room simulation | 14,200 | 4,395 | 4,133 | 29.11% |
+
+The two dev lengths regroup the same source clips with half-second gaps. We used dev
+results to choose the decoder. The noisy dev audio adds eight delayed copies and
+colored noise to each joined recording. The separate Polish test audio uses six
+reflections and white noise per source clip before joining. The test set excludes
+sentences shared with train or dev. Neither simulation measures accuracy on a real lecture.
+
+On dev, using all three cut schedules at every offset improved noisy Polish but
+raised English 120 s errors from 194 to 207. Two offsets dropped the same phrase.
+The adaptive version uses one schedule per offset when quiet pauses are present.
+It uses up to nine decodes when fewer than 10% of 30 ms frames have RMS at or below
+5% of the recording RMS. Training a separate spectral mask on clean Polish train
+clips with synthetic noise increased noisy Polish dev errors to 1,076 with the
+baseline decoder. That model is excluded.
+
+On one local 21 min 20 s Polish lecture, one warm run per build took 8.85 s and
+21.68 s respectively. Both had zero segment overlaps, timestamp inversions or
+words outside the recording. No human reference was available for that lecture.
+
+On the 22 Polish 60 s dev recordings, we pooled the words available for each
+recording from 15 cut variants, 10 speed and voting variants, Whisper large-v3-turbo
+with Polish selected, and the adaptive decoder's individual passes and final text.
+For each reference word occurrence, we checked whether its spelling appeared anywhere
+in that recording's pool. Even ignoring word order and allowing unlimited reuse,
+55 clean and 402 noisy occurrences were missing. The 3% target permits 79 edits.
+Reordering or selecting words from this pool alone cannot reach it on noisy audio.
+
+The standard smoke check on the eight acceptance clips and their concatenation
+produced identical transcripts on both devices. With affinity C03, the best CPU
+pass went from 1.71 s to 1.70 s and the best GPU pass stayed at 0.23 s. This check
+covers the ordinary transcription path. The lecture timings above cover Maximum.
