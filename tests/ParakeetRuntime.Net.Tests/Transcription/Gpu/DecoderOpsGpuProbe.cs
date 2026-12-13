@@ -214,6 +214,13 @@ internal sealed unsafe class DecoderOpsGpuProbe : IDisposable
     public (uint tok, uint tNew, uint syms, uint needPred, uint slot) ArgMaxStep(
         float[] logits, int vocab, int blank, int[] durations, int maxSymbols, uint initialNeedPred = 0u, uint initialSlot = 0u)
     {
+        var r = ArgMaxStepDetailed(logits, vocab, blank, durations, maxSymbols, initialFrame: 0u, initialNeedPred, initialSlot);
+        return (r.tok, r.tNew, r.syms, r.needPred, r.slot);
+    }
+
+    public (uint tok, uint frame, float confidence, uint tNew, uint syms, uint needPred, uint slot) ArgMaxStepDetailed(
+        float[] logits, int vocab, int blank, int[] durations, int maxSymbols, uint initialFrame = 0u, uint initialNeedPred = 0u, uint initialSlot = 0u)
+    {
         ulong inBytes = (ulong)logits.Length * 4;
         using var inGpu = gpu.CreateDefaultBuffer(inBytes, allowUav: false);
         using var stateGpu = gpu.CreateDefaultBuffer(256, allowUav: true);
@@ -225,7 +232,7 @@ internal sealed unsafe class DecoderOpsGpuProbe : IDisposable
 
         logits.AsSpan().CopyTo(new Span<float>((float*)upIn.Map(), logits.Length)); upIn.Unmap();
         var st = (uint*)upSt.Map();
-        st[0] = 0; st[1] = 0; st[2] = 0; st[3] = 0xFFFFFFFFu; st[4] = initialNeedPred; st[5] = initialSlot;
+        st[0] = initialFrame; st[1] = 0; st[2] = 0; st[3] = 0xFFFFFFFFu; st[4] = initialNeedPred; st[5] = initialSlot;
         upSt.Unmap();
 
         var (durLo, durHi) = PackedDurations(durations);
@@ -240,7 +247,7 @@ internal sealed unsafe class DecoderOpsGpuProbe : IDisposable
         gpu.Transition(tokGpu, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
         SetPipelineState(gpu.CommandList, psoArgMax);
-        Span<uint> c = [(uint)vocab, (uint)blank, (uint)durations.Length, 10u, (uint)maxSymbols, 64u, durLo, durHi];
+        Span<uint> c = [(uint)vocab, (uint)blank, (uint)durations.Length, initialFrame + 10u, (uint)maxSymbols, 16u, durLo, durHi];
         gpu.SetRootConstants(c);
         gpu.SetSrv(0, inGpu); gpu.SetUav(0, stateGpu); gpu.SetUav(1, tokGpu);
         Dispatch(gpu.CommandList, 1, 1, 1);
@@ -256,8 +263,10 @@ internal sealed unsafe class DecoderOpsGpuProbe : IDisposable
         rbSt.Unmap(wasWritten: false);
         var rTok = (uint*)rbTok.Map(forRead: true);
         uint tok = count > 0 ? rTok[0] : (uint)blank;
+        uint frame = count > 0 ? rTok[1] : 0u;
+        float conf = count > 0 ? BitConverter.UInt32BitsToSingle(rTok[2]) : 0f;
         rbTok.Unmap(wasWritten: false);
-        return (tok, tNew, syms, needPred, slot);
+        return (tok, frame, conf, tNew, syms, needPred, slot);
     }
 
     private static (uint Low, uint High) PackedDurations(int[] durations)

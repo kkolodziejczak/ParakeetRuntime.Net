@@ -1,4 +1,5 @@
 // Part of ParakeetRuntime.Net; a C# port of NeMo-Speech.cpp (Apache-2.0), see THIRD-PARTY-NOTICES.md.
+using System.Buffers;
 using System.Text;
 using ParakeetRuntime.Net.Transcription.ModelFile;
 
@@ -9,6 +10,9 @@ internal sealed class Vocabulary(string[] pieces)
     const char WordStart = '▁';
     const string NoSpaceBefore = ".,?!;:%)]}-", NoSpaceAfter = "([{-";
     internal const int SamplesPerEncoderFrame = 1280;
+
+    private readonly record struct TaggedByte(byte Value, int TokenIndex, DecodedToken Token);
+    private readonly record struct TaggedChar(char Ch, int ByteStart, int ByteCount);
 
     public static Vocabulary Read(Gguf g) => new(g.Strings("asr.tokenizer.vocab"));
 
@@ -24,8 +28,9 @@ internal sealed class Vocabulary(string[] pieces)
     {
         var taggedBytes = TaggedBytesOf(tokens);
         var taggedChars = DecodeUtf8TaggedChars(taggedBytes);
-        var spaced = ApplyNemoSpacing(taggedChars);
-        return SplitIntoTimedWords(spaced, baseSampleOffset, maxSample);
+        var trimmed = TrimWhitespace(taggedChars);
+        var spaced = ApplyNemoSpacing(trimmed);
+        return SplitIntoTimedWords(spaced, taggedBytes, baseSampleOffset, maxSample);
     }
 
     private void AppendPieceBytes(List<byte> bytes, string piece)
@@ -36,52 +41,55 @@ internal sealed class Vocabulary(string[] pieces)
             bytes.AddRange(Encoding.UTF8.GetBytes(piece.Replace(WordStart, ' ')));
     }
 
-    private List<(byte Value, int TokenIndex, DecodedToken Token)> TaggedBytesOf(IReadOnlyList<DecodedToken> tokens)
+    private List<TaggedByte> TaggedBytesOf(IReadOnlyList<DecodedToken> tokens)
     {
-        var tagged = new List<(byte, int, DecodedToken)>();
+        var tagged = new List<TaggedByte>();
         var scratch = new List<byte>(16);
         for (int i = 0; i < tokens.Count; i++)
         {
             scratch.Clear();
             AppendPieceBytes(scratch, pieces[tokens[i].Id]);
             foreach (var b in scratch)
-                tagged.Add((b, i, tokens[i]));
+                tagged.Add(new TaggedByte(b, i, tokens[i]));
         }
         return tagged;
     }
 
-    private static List<(char Ch, int TokenIndex, DecodedToken Token)> DecodeUtf8TaggedChars(
-        List<(byte Value, int TokenIndex, DecodedToken Token)> tagged)
+    private static List<TaggedChar> DecodeUtf8TaggedChars(List<TaggedByte> tagged)
     {
         var raw = new byte[tagged.Count];
         for (int i = 0; i < tagged.Count; i++)
             raw[i] = tagged[i].Value;
-        var chars = new List<(char, int, DecodedToken)>(tagged.Count);
+        var chars = new List<TaggedChar>(tagged.Count);
         int pos = 0;
         while (pos < raw.Length)
-            pos += AppendNextDecodedChar(raw, pos, tagged, chars);
+            pos += AppendNextDecodedChar(raw, pos, chars);
         return chars;
     }
 
-    private static int AppendNextDecodedChar(
-        byte[] raw,
-        int pos,
-        List<(byte Value, int TokenIndex, DecodedToken Token)> tagged,
-        List<(char Ch, int TokenIndex, DecodedToken Token)> chars)
+    private static int AppendNextDecodedChar(byte[] raw, int pos, List<TaggedChar> chars)
     {
         var status = Rune.DecodeFromUtf8(raw.AsSpan(pos), out var rune, out int consumed);
-        int step = status == System.Buffers.OperationStatus.Done ? consumed : 1;
-        string text = status == System.Buffers.OperationStatus.Done ? rune.ToString() : "\uFFFD";
-        var source = tagged[pos];
+        int step = Math.Max(consumed, 1);
+        string text = status == OperationStatus.Done ? rune.ToString() : "\uFFFD";
         foreach (char ch in text)
-            chars.Add((ch, source.TokenIndex, source.Token));
+            chars.Add(new TaggedChar(ch, pos, step));
         return step;
     }
 
-    private static List<(char Ch, int TokenIndex, DecodedToken Token)> ApplyNemoSpacing(
-        List<(char Ch, int TokenIndex, DecodedToken Token)> input)
+    private static List<TaggedChar> TrimWhitespace(List<TaggedChar> chars)
     {
-        var result = new List<(char, int, DecodedToken)>(input.Count);
+        int start = 0, end = chars.Count;
+        while (start < end && char.IsWhiteSpace(chars[start].Ch))
+            start++;
+        while (end > start && char.IsWhiteSpace(chars[end - 1].Ch))
+            end--;
+        return chars.GetRange(start, end - start);
+    }
+
+    private static List<TaggedChar> ApplyNemoSpacing(List<TaggedChar> input)
+    {
+        var result = new List<TaggedChar>(input.Count);
         for (int i = 0; i < input.Count; i++)
         {
             var item = input[i];
@@ -95,7 +103,8 @@ internal sealed class Vocabulary(string[] pieces)
     }
 
     private static List<TimedWord> SplitIntoTimedWords(
-        List<(char Ch, int TokenIndex, DecodedToken Token)> chars,
+        List<TaggedChar> chars,
+        List<TaggedByte> taggedBytes,
         long baseSampleOffset,
         long maxSample)
     {
@@ -103,58 +112,79 @@ internal sealed class Vocabulary(string[] pieces)
         int i = 0;
         while (i < chars.Count)
         {
-            i = SkipSpaces(chars, i);
+            i = SkipWhitespace(chars, i);
             if (i >= chars.Count)
                 break;
             int end = FindWordEnd(chars, i);
-            words.Add(BuildTimedWord(chars, i, end, baseSampleOffset, maxSample));
+            words.Add(BuildTimedWord(chars, i, end, taggedBytes, baseSampleOffset, maxSample));
             i = end;
         }
         return words;
     }
 
-    private static int SkipSpaces(List<(char Ch, int TokenIndex, DecodedToken Token)> chars, int start)
+    private static int SkipWhitespace(List<TaggedChar> chars, int start)
     {
         int i = start;
-        while (i < chars.Count && chars[i].Ch == ' ')
+        while (i < chars.Count && char.IsWhiteSpace(chars[i].Ch))
             i++;
         return i;
     }
 
-    private static int FindWordEnd(List<(char Ch, int TokenIndex, DecodedToken Token)> chars, int start)
+    private static int FindWordEnd(List<TaggedChar> chars, int start)
     {
         int i = start;
-        while (i < chars.Count && chars[i].Ch != ' ')
+        while (i < chars.Count && !char.IsWhiteSpace(chars[i].Ch))
             i++;
         return i;
     }
 
     private static TimedWord BuildTimedWord(
-        List<(char Ch, int TokenIndex, DecodedToken Token)> chars,
+        List<TaggedChar> chars,
         int start,
         int end,
+        List<TaggedByte> taggedBytes,
         long baseSampleOffset,
         long maxSample)
     {
         var text = new StringBuilder(end - start);
-        int minFrame = int.MaxValue, maxFrame = 0, lastTokenIndex = -1, tokenCount = 0;
-        double confSum = 0.0;
+        var stats = new TokenStats();
         for (int i = start; i < end; i++)
         {
             text.Append(chars[i].Ch);
-            if (chars[i].TokenIndex != lastTokenIndex)
-            {
-                lastTokenIndex = chars[i].TokenIndex;
-                var tok = chars[i].Token;
-                minFrame = Math.Min(minFrame, tok.Frame);
-                maxFrame = Math.Max(maxFrame, tok.Frame);
-                confSum += tok.Confidence;
-                tokenCount++;
-            }
+            stats.IncludeByteRange(taggedBytes, chars[i].ByteStart, chars[i].ByteCount);
         }
-        long startSample = Math.Clamp(baseSampleOffset + (long)minFrame * SamplesPerEncoderFrame, baseSampleOffset, maxSample);
-        long endSample = Math.Clamp(baseSampleOffset + (long)(maxFrame + 1) * SamplesPerEncoderFrame, startSample, maxSample);
-        return new TimedWord(text.ToString(), startSample, endSample, (float)(confSum / Math.Max(tokenCount, 1)));
+        long startSample = Math.Clamp(baseSampleOffset + (long)stats.MinFrame * SamplesPerEncoderFrame, baseSampleOffset, maxSample);
+        long endSample = Math.Clamp(baseSampleOffset + (long)(stats.MaxFrame + 1) * SamplesPerEncoderFrame, startSample, maxSample);
+        return new TimedWord(text.ToString(), startSample, endSample, stats.MeanConfidence);
+    }
+
+    private sealed class TokenStats
+    {
+        private int lastTokenIndex = -1;
+        private int tokenCount;
+        private double confSum;
+
+        public int MinFrame { get; private set; } = int.MaxValue;
+        public int MaxFrame { get; private set; }
+        public float MeanConfidence => (float)(confSum / Math.Max(tokenCount, 1));
+
+        public void IncludeByteRange(List<TaggedByte> taggedBytes, int byteStart, int byteCount)
+        {
+            int limit = Math.Min(taggedBytes.Count, byteStart + byteCount);
+            for (int b = byteStart; b < limit; b++)
+                IncludeByte(taggedBytes[b]);
+        }
+
+        private void IncludeByte(TaggedByte tb)
+        {
+            if (tb.TokenIndex == lastTokenIndex)
+                return;
+            lastTokenIndex = tb.TokenIndex;
+            MinFrame = Math.Min(MinFrame, tb.Token.Frame);
+            MaxFrame = Math.Max(MaxFrame, tb.Token.Frame);
+            confSum += tb.Token.Confidence;
+            tokenCount++;
+        }
     }
 
     static bool IsRawByte(string piece) => piece.Length == 6 && piece.StartsWith("<0x") && piece.EndsWith('>');
@@ -177,7 +207,7 @@ internal sealed class Vocabulary(string[] pieces)
         while (o.Length > 0 && o[^1] == ' ') o.Length--;
     }
 
-    static void DropTrailingSpaces(List<(char Ch, int TokenIndex, DecodedToken Token)> o)
+    static void DropTrailingSpaces(List<TaggedChar> o)
     {
         while (o.Count > 0 && o[^1].Ch == ' ') o.RemoveAt(o.Count - 1);
     }
@@ -188,7 +218,7 @@ internal sealed class Vocabulary(string[] pieces)
         return i;
     }
 
-    static int IndexOfLastSpaceAfter(List<(char Ch, int TokenIndex, DecodedToken Token)> s, int i)
+    static int IndexOfLastSpaceAfter(List<TaggedChar> s, int i)
     {
         while (i + 1 < s.Count && s[i + 1].Ch == ' ') i++;
         return i;

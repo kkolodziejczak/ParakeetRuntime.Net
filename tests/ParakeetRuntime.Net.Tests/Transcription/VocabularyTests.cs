@@ -85,4 +85,33 @@ public sealed class VocabularyTests
         Assert.Equal(16_000 + 4 * 1280, words[1].StartSample);
         Assert.Equal(16_000 + 7 * 1280, words[1].EndSample);
     }
+
+    [Fact]
+    public void Multi_byte_utf8_char_across_tokens_keeps_all_token_frames_and_confidences()
+    {
+        var vocab = new Vocabulary(["<0xC5>", "<0x82>"]);
+        var tokens = new List<DecodedToken> { new(0, 2, 0.4f), new(1, 5, 0.8f) };
+
+        var words = vocab.TimedWordsOf(tokens, baseSampleOffset: 0, maxSample: 32_000);
+
+        var word = Assert.Single(words);
+        Assert.Equal("ł", word.Text);
+        Assert.Equal(2 * 1280, word.StartSample);
+        Assert.Equal(6 * 1280, word.EndSample);
+        Assert.InRange(word.Confidence, 0.59f, 0.61f);
+    }
+
+    [Fact]
+    public void Truncated_utf8_and_whitespace_match_text_of()
+    {
+        var vocab = new Vocabulary(["<0x0A>", "<0xE2>", "<0x82>", "▁ok", "<0x09>"]);
+        var ids = new List<int> { 0, 1, 2, 3, 4 };
+        var tokens = ids.Select((id, i) => new DecodedToken(id, i, 0.9f)).ToList();
+
+        var text = vocab.TextOf(ids);
+        var words = vocab.TimedWordsOf(tokens, baseSampleOffset: 0, maxSample: 32_000);
+
+        Assert.Equal(text, string.Join(' ', words.Select(w => w.Text)));
+        Assert.Equal("\uFFFD ok", text);
+    }
 }

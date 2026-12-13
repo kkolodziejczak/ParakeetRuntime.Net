@@ -31,9 +31,11 @@ public sealed unsafe class DecoderKernelTests
             using var probe = new DecoderOpsGpuProbe(gpu);
             GpuAssert.Close(expected, probe.Q8Gemv(x, w, bias), 1e-3f);
 
-            var (tok, tNew, syms, needPred, slot) = probe.ArgMaxStep(logits, vocab, blank, durations, maxSymbols: 10, initialNeedPred: 1u, initialSlot: 0u);
+            var (tok, frame, conf, tNew, syms, needPred, slot) = probe.ArgMaxStepDetailed(logits, vocab, blank, durations, maxSymbols: 10, initialFrame: 5u, initialNeedPred: 1u, initialSlot: 0u);
             Assert.Equal(42u, tok);
-            Assert.Equal(2u, tNew);
+            Assert.Equal(5u, frame);
+            Assert.InRange(conf, 0.499f, 0.501f);
+            Assert.Equal(7u, tNew);
             Assert.Equal(0u, syms);
             Assert.Equal(1u, needPred);
             Assert.Equal(1u, slot);

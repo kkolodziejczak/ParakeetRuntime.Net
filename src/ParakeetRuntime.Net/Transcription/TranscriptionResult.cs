@@ -38,6 +38,14 @@ public sealed record TranscriptionOptions(
 {
     /// <summary>Single pass with no dereverberation.</summary>
     public static readonly TranscriptionOptions Default = new();
+
+    internal void Validate()
+    {
+        if (!Enum.IsDefined(Quality))
+            throw new ArgumentOutOfRangeException(nameof(Quality), Quality, "Unknown transcription quality.");
+        if (!Enum.IsDefined(Dereverberation))
+            throw new ArgumentOutOfRangeException(nameof(Dereverberation), Dereverberation, "Unknown dereverberation setting.");
+    }
 }
 
 /// <summary>

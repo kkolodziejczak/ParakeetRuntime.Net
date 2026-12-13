@@ -136,7 +136,9 @@ public sealed class SpeechEngine : ISpeechEngine
         TranscriptionOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(samples16KhzMono);
         var effective = options ?? TranscriptionOptions.Default;
+        effective.Validate();
         await oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {

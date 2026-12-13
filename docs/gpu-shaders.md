@@ -98,7 +98,7 @@ keeps every thread through the reduction barriers, and only acts when `t < T` (`
   | 4 | `GemvJointOutFromEncoderPlusPred` | `t < T` | `max(0, In0[t * K + i] + In5[i])`: encoder projection at frame `t` plus prediction projection, then ReLU (joint output) |
 
 - `ArgMaxAndStepMain` (256 threads, one group): advances the decoder by one step.
-  - `In0` = logits `[vocab + numDur]`, `Out0` = `State`, `Out1` = tokens `[maxTokens]`.
+  - `In0` = logits `[vocab + numDur]`, `Out0` = `State`, `Out1` = emitted token records `[maxTokens × 3]` of `(tokenId, frameBeforeAdvance, asuint(softmaxConfidence))`.
   - `P0 = vocab`, `P1 = blank`, `P2 = numDur`, `P3 = T`, `P4` = max symbols per frame,
     `P5 = maxTokens`, `P6`/`P7` = duration values packed one byte each: duration index `d` is
     byte `d & 3` of `P6` when `d < 4`, else of `P7` (so at most 8 durations).

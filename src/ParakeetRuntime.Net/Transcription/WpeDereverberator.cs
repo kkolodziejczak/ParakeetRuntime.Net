@@ -12,7 +12,9 @@ internal static class WpeDereverberator
     private const int Delay = 3;
     private const int Iterations = 3;
     private const int BlockSamples = 60 * Wav.SampleRate;
-    private const int SingleBlockLimitSamples = 75 * Wav.SampleRate;
+    private const int OverlapSamples = 2 * Wav.SampleRate;
+    private const int MinTailSamples = 15 * Wav.SampleRate;
+    private const int SingleBlockLimitSamples = BlockSamples + MinTailSamples;
     private const float FloorPower = 1e-6f;
     private const double Ridge = 1e-4;
 
@@ -20,40 +22,88 @@ internal static class WpeDereverberator
     private static readonly float[] TwiddleCos = BuildTwiddle(FftSize, cos: true);
     private static readonly float[] TwiddleSin = BuildTwiddle(FftSize, cos: false);
 
-    public static float[] Process(float[] samples)
+    public static float[] Process(float[] samples, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(samples);
+        cancellationToken.ThrowIfCancellationRequested();
         if (samples.Length <= SingleBlockLimitSamples)
-            return ProcessBlock(samples);
+            return ProcessBlock(SanitizeCopy(samples, 0, samples.Length), cancellationToken);
+        return ProcessOverlappingBlocks(samples, cancellationToken);
+    }
+
+    private static float[] ProcessOverlappingBlocks(float[] samples, CancellationToken ct)
+    {
         var output = new float[samples.Length];
-        for (int pos = 0; pos < samples.Length; pos += BlockSamples)
+        int step = BlockSamples - OverlapSamples;
+        int pos = 0;
+        while (pos < samples.Length)
         {
-            int len = Math.Min(BlockSamples, samples.Length - pos);
-            var block = new float[len];
-            Array.Copy(samples, pos, block, 0, len);
-            var derev = ProcessBlock(block);
-            Array.Copy(derev, 0, output, pos, len);
+            ct.ThrowIfCancellationRequested();
+            int len = NextBlockLength(samples.Length, pos);
+            var derev = ProcessBlock(SanitizeCopy(samples, pos, len), ct);
+            BlendBlock(output, derev, pos, hasPriorOverlap: pos > 0);
+            if (pos + len >= samples.Length)
+                break;
+            pos += step;
         }
         return output;
     }
 
-    private static float[] ProcessBlock(float[] block)
+    private static int NextBlockLength(int totalLength, int pos)
+    {
+        int remaining = totalLength - pos;
+        if (remaining <= SingleBlockLimitSamples)
+            return remaining;
+        return BlockSamples;
+    }
+
+    private static void BlendBlock(float[] output, float[] block, int pos, bool hasPriorOverlap)
+    {
+        if (!hasPriorOverlap)
+        {
+            Array.Copy(block, 0, output, pos, block.Length);
+            return;
+        }
+        int fade = Math.Min(OverlapSamples, block.Length);
+        for (int i = 0; i < fade; i++)
+        {
+            float alpha = (float)(0.5 - 0.5 * Math.Cos(Math.PI * i / Math.Max(fade - 1, 1)));
+            output[pos + i] = output[pos + i] * (1f - alpha) + block[i] * alpha;
+        }
+        if (block.Length > fade)
+            Array.Copy(block, fade, output, pos + fade, block.Length - fade);
+    }
+
+    private static float[] SanitizeCopy(float[] source, int offset, int length)
+    {
+        var copy = new float[length];
+        for (int i = 0; i < length; i++)
+        {
+            float v = source[offset + i];
+            copy[i] = float.IsFinite(v) ? v : 0f;
+        }
+        return copy;
+    }
+
+    private static float[] ProcessBlock(float[] block, CancellationToken ct)
     {
         int frames = FrameCount(block.Length);
         if (frames <= Taps + Delay + 2)
-            return [.. block];
-        var (re, im) = ForwardStft(block, frames);
-        DereverberateAllBins(re, im, frames);
-        var reconstructed = InverseStft(re, im, frames, block.Length);
+            return block;
+        var (re, im) = ForwardStft(block, frames, ct);
+        DereverberateAllBins(re, im, frames, ct);
+        var reconstructed = InverseStft(re, im, frames, block.Length, ct);
         return MatchRms(block, reconstructed);
     }
 
     private static int FrameCount(int sampleCount) => sampleCount / HopSize + 1;
 
-    private static (float[] Re, float[] Im) ForwardStft(float[] block, int frames)
+    private static (float[] Re, float[] Im) ForwardStft(float[] block, int frames, CancellationToken ct)
     {
         var re = new float[Bins * frames];
         var im = new float[Bins * frames];
-        Parallel.For(0, frames, frame => AnalyzeFrame(block, frame, frames, re, im));
+        var parallel = new ParallelOptions { CancellationToken = ct };
+        Parallel.For(0, frames, parallel, frame => AnalyzeFrame(block, frame, frames, re, im));
         return (re, im);
     }
 
@@ -78,11 +128,14 @@ internal static class WpeDereverberator
         }
     }
 
-    private static void DereverberateAllBins(float[] re, float[] im, int frames) =>
-        Parallel.For(0, Bins, bin => DereverberateBin(re, im, bin * frames, frames));
+    private static void DereverberateAllBins(float[] re, float[] im, int frames, CancellationToken ct)
+    {
+        var parallel = new ParallelOptions { CancellationToken = ct };
+        Parallel.For(0, Bins, parallel, bin => DereverberateBin(re, im, bin * frames, frames, ct));
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void DereverberateBin(float[] yRe, float[] yIm, int binOffset, int frames)
+    private static void DereverberateBin(float[] yRe, float[] yIm, int binOffset, int frames, CancellationToken ct)
     {
         var xRe = new float[frames];
         var xIm = new float[frames];
@@ -98,6 +151,7 @@ internal static class WpeDereverberator
 
         for (int iter = 0; iter < Iterations; iter++)
         {
+            ct.ThrowIfCancellationRequested();
             ComputeInverseVariance(xRe, xIm, invVar);
             AccumulateNormalEquations(yRe, yIm, binOffset, frames, invVar, rMatRe, rMatIm, rhsRe, rhsIm);
             SolveComplexLinearSystem(rMatRe, rMatIm, rhsRe, rhsIm, gRe, gIm);
@@ -114,7 +168,7 @@ internal static class WpeDereverberator
         for (int t = 0; t < xRe.Length; t++)
         {
             float p = xRe[t] * xRe[t] + xIm[t] * xIm[t];
-            invVar[t] = 1f / MathF.Max(p, FloorPower);
+            invVar[t] = float.IsFinite(p) ? 1f / MathF.Max(p, FloorPower) : 1f / FloorPower;
         }
     }
 
@@ -349,7 +403,7 @@ internal static class WpeDereverberator
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static float[] InverseStft(float[] re, float[] im, int frames, int sampleCount)
+    private static float[] InverseStft(float[] re, float[] im, int frames, int sampleCount, CancellationToken ct)
     {
         var output = new float[sampleCount];
         var windowSum = new float[sampleCount];
@@ -357,6 +411,8 @@ internal static class WpeDereverberator
         var fftIm = new float[FftSize];
         for (int frame = 0; frame < frames; frame++)
         {
+            if ((frame & 255) == 0)
+                ct.ThrowIfCancellationRequested();
             FillConjugateSymmetricSpectrum(re, im, frame, frames, fftRe, fftIm);
             RunFft(fftRe, fftIm, inverse: true);
             OverlapAddFrame(fftRe, frame, output, windowSum);
@@ -404,13 +460,16 @@ internal static class WpeDereverberator
     private static float[] MatchRms(float[] source, float[] processed)
     {
         double inRms = Rms(source), outRms = Rms(processed);
-        if (inRms < 1e-8 || outRms < 1e-8)
-            return processed;
+        if (!ValidScaleInputs(inRms, outRms))
+            return source;
         float scale = (float)(inRms / outRms);
         for (int i = 0; i < processed.Length; i++)
-            processed[i] = Math.Clamp(processed[i] * scale, -1f, 1f);
+            processed[i] = float.IsFinite(processed[i]) ? Math.Clamp(processed[i] * scale, -1f, 1f) : 0f;
         return processed;
     }
+
+    private static bool ValidScaleInputs(double inRms, double outRms) =>
+        double.IsFinite(inRms) && double.IsFinite(outRms) && inRms >= 1e-8 && outRms >= 1e-8;
 
     private static double Rms(float[] x)
     {

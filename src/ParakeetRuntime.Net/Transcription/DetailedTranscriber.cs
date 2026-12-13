@@ -9,6 +9,8 @@ internal static class DetailedTranscriber
     private const double BalancedMinSpeechSeconds = 1.0;
     private const double BalancedGapSeconds = 2.0;
     private const double BalancedGapMinSpeechSeconds = 1.5;
+    private const double MinSplitSecondsForPass2 = 6.0;
+    private const double MinSplitSecondsForPass3 = 8.0;
     private const float SpeechFrameRmsThreshold = 0.012f;
     private const int SpeechFrameSamples = 480;
 
@@ -20,17 +22,20 @@ internal static class DetailedTranscriber
         TranscriptionOptions options,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(rawSamples);
+        options.Validate();
+        cancellationToken.ThrowIfCancellationRequested();
         var duration = SamplesToTime(rawSamples.Length);
         if (rawSamples.Length == 0)
             return new TranscriptionResult(string.Empty, duration, []);
         var primary = options.Dereverberation == Dereverberation.Enabled
-            ? WpeDereverberator.Process(rawSamples)
+            ? WpeDereverberator.Process(rawSamples, cancellationToken)
             : rawSamples;
         var segments = options.Quality switch
         {
             TranscriptionQuality.Fast => RunFast(model, primary, cancellationToken),
             TranscriptionQuality.Balanced => RunBalanced(model, rawSamples, primary, cancellationToken),
-            TranscriptionQuality.Maximum => RunMaximum(model, rawSamples, primary, options.Dereverberation, cancellationToken),
+            TranscriptionQuality.Maximum => RunMaximum(model, rawSamples, primary, cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(options), options.Quality, "Unknown transcription quality."),
         };
         string fullText = string.Join(' ', segments.Select(s => s.Text));
@@ -48,21 +53,61 @@ internal static class DetailedTranscriber
         IUtteranceRecognizer model,
         float[] raw,
         float[] primary,
-        Dereverberation dereverberation,
         CancellationToken ct)
     {
-        if (raw.Length <= QuietestPointCutter.LongestPiece && dereverberation == Dereverberation.Off)
-            return RunFast(model, primary, ct);
         var pass1Pieces = QuietestPointCutter.Pieces(primary, CutPolicy.Default, []);
         var pass1Words = DecodePassWords(model, primary, pass1Pieces, 0, ct);
-        var cuts1 = InteriorCutsOf(pass1Pieces);
-        var pass2Pieces = QuietestPointCutter.Pieces(raw, CutPolicy.ShortShifted, cuts1);
-        var pass2Words = DecodePassWords(model, raw, pass2Pieces, 0, ct);
-        var cuts12 = CombineCuts(cuts1, InteriorCutsOf(pass2Pieces));
-        var pass3Pieces = QuietestPointCutter.Pieces(primary, CutPolicy.LongShifted, cuts12);
-        var pass3Words = DecodePassWords(model, primary, pass3Pieces, 0, ct);
-        var merged = TimeBandedConsensus.Merge([pass1Words, pass2Words, pass3Words], ConsensusEmptyWeight);
+        var passes = BuildMultiPassStreams(model, raw, primary, pass1Pieces, pass1Words, baseOffset: 0, ct);
+        var merged = TimeBandedConsensus.Merge(passes, ConsensusEmptyWeight);
         return PartitionWordsIntoSegments(merged, pass1Pieces);
+    }
+
+    private static List<IReadOnlyList<TimedWord>> BuildMultiPassStreams(
+        IUtteranceRecognizer model,
+        float[] raw,
+        float[] primary,
+        List<(int Start, int End)> pass1Pieces,
+        List<TimedWord> pass1Words,
+        long baseOffset,
+        CancellationToken ct)
+    {
+        var passes = new List<IReadOnlyList<TimedWord>>(3) { pass1Words };
+        var cuts1 = RelativeInteriorCuts(pass1Pieces, (int)baseOffset);
+        var pass2Pieces = BuildPass2Pieces(raw, cuts1);
+        if (!SameSinglePieceAsPass1(raw, primary, pass1Pieces, pass2Pieces))
+            passes.Add(DecodePassWords(model, raw, pass2Pieces, baseOffset, ct));
+        var cuts12 = CombineCuts(cuts1, InteriorCutsOf(pass2Pieces));
+        var pass3Pieces = BuildPass3Pieces(primary, cuts12);
+        if (!SameSinglePieceAsPass1(primary, primary, pass1Pieces, pass3Pieces))
+            passes.Add(DecodePassWords(model, primary, pass3Pieces, baseOffset, ct));
+        return passes;
+    }
+
+    private static bool SameSinglePieceAsPass1(
+        float[] candidateAudio,
+        float[] primaryAudio,
+        List<(int Start, int End)> pass1Pieces,
+        List<(int Start, int End)> candidatePieces) =>
+        ReferenceEquals(candidateAudio, primaryAudio) && pass1Pieces.Count == 1 && candidatePieces.Count == 1;
+
+    private static List<(int Start, int End)> BuildPass2Pieces(float[] slice, int[] avoid)
+    {
+        double seconds = slice.Length / (double)Wav.SampleRate;
+        if (seconds > CutPolicy.ShortShifted.MaxSeconds)
+            return QuietestPointCutter.Pieces(slice, CutPolicy.ShortShifted, avoid);
+        if (seconds < MinSplitSecondsForPass2)
+            return [(0, slice.Length)];
+        return QuietestPointCutter.Pieces(slice, new CutPolicy(seconds * 0.35, seconds * 0.65), avoid);
+    }
+
+    private static List<(int Start, int End)> BuildPass3Pieces(float[] slice, int[] avoid)
+    {
+        double seconds = slice.Length / (double)Wav.SampleRate;
+        if (seconds > CutPolicy.LongShifted.MaxSeconds)
+            return QuietestPointCutter.Pieces(slice, CutPolicy.LongShifted, avoid);
+        if (seconds < MinSplitSecondsForPass3)
+            return [(0, slice.Length)];
+        return QuietestPointCutter.Pieces(slice, new CutPolicy(seconds * 0.55, seconds * 0.85), avoid);
     }
 
     private static List<SpeechSegment> RunBalanced(
@@ -92,7 +137,8 @@ internal static class DetailedTranscriber
         foreach (var (first, last) in runs)
         {
             AppendRangeSegments(transcripts, cursor, first, segments);
-            segments.AddRange(RetrySuspectRun(model, raw, primary, transcripts, first, last, ct));
+            var retried = RetrySuspectRun(model, raw, primary, transcripts, first, last, PreviousEndSample(segments), ct);
+            segments.AddRange(retried);
             cursor = last + 1;
         }
         AppendRangeSegments(transcripts, cursor, transcripts.Count, segments);
@@ -113,6 +159,7 @@ internal static class DetailedTranscriber
         List<PieceTranscript> transcripts,
         int first,
         int last,
+        long minStartSample,
         CancellationToken ct)
     {
         int spanStart = transcripts[first].Start;
@@ -121,24 +168,9 @@ internal static class DetailedTranscriber
         var spanPieces = CollectPieceRanges(transcripts, first, last);
         var rawSlice = SliceAudio(raw, spanStart, spanEnd);
         var primarySlice = ReferenceEquals(raw, primary) ? rawSlice : SliceAudio(primary, spanStart, spanEnd);
-        var localAvoid = RelativeInteriorCuts(spanPieces, spanStart);
-        var p2Pieces = RetryShortPieces(rawSlice, localAvoid);
-        var p2Words = DecodePassWords(model, rawSlice, p2Pieces, spanStart, ct);
-        var p3Avoid = CombineCuts(localAvoid, InteriorCutsOf(p2Pieces));
-        var p3Pieces = QuietestPointCutter.Pieces(primarySlice, CutPolicy.LongShifted, p3Avoid);
-        var p3Words = DecodePassWords(model, primarySlice, p3Pieces, spanStart, ct);
-        var merged = TimeBandedConsensus.Merge([baseWords, p2Words, p3Words], ConsensusEmptyWeight);
-        return PartitionWordsIntoSegments(merged, spanPieces);
-    }
-
-    private static List<(int Start, int End)> RetryShortPieces(float[] slice, int[] avoid)
-    {
-        if (slice.Length > (int)(CutPolicy.ShortShifted.MaxSeconds * Wav.SampleRate))
-            return QuietestPointCutter.Pieces(slice, CutPolicy.ShortShifted, avoid);
-        double halfSec = slice.Length / (2.0 * Wav.SampleRate);
-        if (halfSec < 3.0)
-            return [(0, slice.Length)];
-        return QuietestPointCutter.Pieces(slice, new CutPolicy(halfSec * 0.6, halfSec * 1.3), avoid);
+        var passes = BuildMultiPassStreams(model, rawSlice, primarySlice, spanPieces, baseWords, spanStart, ct);
+        var merged = TimeBandedConsensus.Merge(passes, ConsensusEmptyWeight);
+        return PartitionWordsIntoSegments(merged, spanPieces, minStartSample);
     }
 
     private static List<PieceTranscript> DecodePieces(
@@ -249,14 +281,22 @@ internal static class DetailedTranscriber
         return segments;
     }
 
-    private static List<SpeechSegment> PartitionWordsIntoSegments(List<TimedWord> words, List<(int Start, int End)> pieces)
+    private static List<SpeechSegment> PartitionWordsIntoSegments(
+        List<TimedWord> words,
+        List<(int Start, int End)> pieces,
+        long initialMinStartSample = 0L)
     {
         if (words.Count == 0)
             return [];
         var buckets = CreateBuckets(pieces.Count);
+        int minBucket = 0;
         foreach (var word in words)
-            buckets[PieceIndexFor(word, pieces)].Add(word);
-        return BuildNonEmptyBucketSegments(buckets);
+        {
+            int bucket = Math.Max(minBucket, PieceIndexFor(word, pieces));
+            minBucket = bucket;
+            buckets[bucket].Add(word);
+        }
+        return BuildNonEmptyBucketSegments(buckets, initialMinStartSample);
     }
 
     private static List<TimedWord>[] CreateBuckets(int count)
@@ -276,12 +316,12 @@ internal static class DetailedTranscriber
         return pieces.Count - 1;
     }
 
-    private static List<SpeechSegment> BuildNonEmptyBucketSegments(List<TimedWord>[] buckets)
+    private static List<SpeechSegment> BuildNonEmptyBucketSegments(List<TimedWord>[] buckets, long initialMinStartSample)
     {
         var segments = new List<SpeechSegment>();
         for (int i = 0; i < buckets.Length; i++)
             if (buckets[i].Count > 0)
-                segments.Add(ToSpeechSegment(buckets[i], PreviousEndSample(segments)));
+                segments.Add(ToSpeechSegment(buckets[i], segments.Count == 0 ? initialMinStartSample : PreviousEndSample(segments)));
         return segments;
     }
 
@@ -292,6 +332,7 @@ internal static class DetailedTranscriber
     {
         var speechWords = new SpeechWord[words.Count];
         long cursor = minStartSample;
+        long maxEnd = minStartSample;
         for (int i = 0; i < words.Count; i++)
         {
             var w = words[i];
@@ -299,11 +340,12 @@ internal static class DetailedTranscriber
             long wEnd = Math.Max(w.EndSample, wStart);
             speechWords[i] = new SpeechWord(w.Text, SamplesToTime(wStart), SamplesToTime(wEnd), w.Confidence, w.SupportingPasses);
             cursor = wStart;
+            maxEnd = Math.Max(maxEnd, wEnd);
         }
-        long start = Math.Max(minStartSample, words[0].StartSample);
-        long end = Math.Max(start, words[^1].EndSample);
+        long segStart = Math.Max(minStartSample, words[0].StartSample);
+        long segEnd = Math.Max(segStart, maxEnd);
         string text = string.Join(' ', speechWords.Select(w => w.Text));
-        return new SpeechSegment(text, SamplesToTime(start), SamplesToTime(end), speechWords);
+        return new SpeechSegment(text, SamplesToTime(segStart), SamplesToTime(segEnd), speechWords);
     }
 
     private static List<TimedWord> CollectWords(List<PieceTranscript> transcripts, int first, int last)

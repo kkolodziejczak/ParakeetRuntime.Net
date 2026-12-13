@@ -334,6 +334,7 @@ void ArgMaxAndStepMain(uint3 gtid : SV_GroupThreadID)
     const uint winningTok = sMaxIdx[0];
     const float maxLogit = sMaxVal[0];
     const bool emitting = active && (winningTok != blank);
+    GroupMemoryBarrierWithGroupSync();
 
     float expPart = 0.0f;
     if (emitting)

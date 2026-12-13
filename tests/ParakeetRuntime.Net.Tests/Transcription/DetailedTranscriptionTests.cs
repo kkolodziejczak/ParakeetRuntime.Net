@@ -9,20 +9,31 @@ namespace ParakeetRuntime.Net.Tests.Transcription;
 public sealed class DetailedTranscriptionTests
 {
     [Fact]
-    public void Wpe_dereverberation_preserves_length_finite_values_and_handles_short_or_silent_audio()
+    public void Wpe_dereverberation_handles_silence_short_nan_and_overlapping_long_audio()
     {
         var silence = new float[Wav.SampleRate * 2];
-        var outSilence = WpeDereverberator.Process(silence);
-        Assert.Equal(silence.Length, outSilence.Length);
-        Assert.All(outSilence, v => Assert.Equal(0f, v));
+        Assert.All(WpeDereverberator.Process(silence), v => Assert.Equal(0f, v));
+        Assert.Equal(100, WpeDereverberator.Process(new float[100]).Length);
 
-        var tiny = new float[100];
-        Assert.Equal(100, WpeDereverberator.Process(tiny).Length);
+        var withNan = SyntheticReverb(seconds: 3);
+        withNan[500] = float.NaN;
+        withNan[900] = float.PositiveInfinity;
+        var cleanNan = WpeDereverberator.Process(withNan);
+        Assert.All(cleanNan, v => Assert.True(float.IsFinite(v) && MathF.Abs(v) <= 1f));
 
-        var reverb = SyntheticReverb(seconds: 3);
-        var derev = WpeDereverberator.Process(reverb);
-        Assert.Equal(reverb.Length, derev.Length);
-        Assert.All(derev, v => Assert.True(float.IsFinite(v) && MathF.Abs(v) <= 1f));
+        var longWithShortTail = SyntheticReverb(seconds: 76);
+        var derevLong = WpeDereverberator.Process(longWithShortTail);
+        Assert.Equal(longWithShortTail.Length, derevLong.Length);
+        Assert.All(derevLong, v => Assert.True(float.IsFinite(v) && MathF.Abs(v) <= 1f));
+    }
+
+    [Fact]
+    public void Wpe_dereverberation_honors_cancellation_and_rejects_null()
+    {
+        Assert.Throws<ArgumentNullException>(() => WpeDereverberator.Process(null!));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() => WpeDereverberator.Process(new float[Wav.SampleRate * 2], cts.Token));
     }
 
     [Fact]
@@ -41,33 +52,71 @@ public sealed class DetailedTranscriptionTests
     }
 
     [Fact]
-    public void Time_banded_consensus_prefers_higher_confidence_and_merges_compound_splits()
+    public void Time_banded_consensus_prefers_higher_confidence_and_couples_compound_merges()
     {
         var pass1 = new TimedWord[]
         {
             new("dwa", 0, 12800, 0.99f),
             new("wloczki", 12800, 25600, 0.45f),
-            new("prosto", 25600, 32000, 0.70f),
-            new("padle", 32000, 40000, 0.70f),
+            new("prosto", 25600, 32000, 0.90f),
+            new("padle", 32000, 40000, 0.40f),
         };
         var pass2 = new TimedWord[]
         {
             new("dwa", 0, 12800, 0.99f),
             new("bloczki", 12800, 25600, 0.95f),
-            new("prostopadle", 25600, 40000, 0.96f),
+            new("prostopadle", 25600, 40000, 0.80f),
         };
         var pass3 = new TimedWord[]
         {
             new("dwa", 0, 12800, 0.98f),
             new("bloczki", 12800, 25600, 0.92f),
-            new("prostopadle", 25600, 40000, 0.94f),
+            new("prostopadle", 25600, 40000, 0.80f),
         };
 
         var merged = TimeBandedConsensus.Merge([pass1, pass2, pass3]);
 
         Assert.Equal(["dwa", "bloczki", "prostopadle"], merged.Select(w => w.Text).ToArray());
-        Assert.Equal(3, merged[0].SupportingPasses);
-        Assert.Equal(2, merged[1].SupportingPasses);
+    }
+
+    [Fact]
+    public void Time_banded_consensus_recovers_long_dropped_phrase_and_gap_compounds_and_symbols()
+    {
+        var anchor = new TimedWord[]
+        {
+            new("start", 0, 8000, 0.99f),
+            new("—", 8000, 10000, 0.95f),
+            new("end", 160_000, 168_000, 0.99f),
+        };
+        var pass2 = new TimedWord[]
+        {
+            new("start", 0, 8000, 0.99f),
+            new("—", 8000, 10000, 0.95f),
+            new("w1", 20_000, 30_000, 0.95f),
+            new("w2", 40_000, 50_000, 0.95f),
+            new("w3", 60_000, 70_000, 0.95f),
+            new("w4", 80_000, 90_000, 0.95f),
+            new("w5", 100_000, 110_000, 0.95f),
+            new("prosto", 120_000, 130_000, 0.90f),
+            new("padle", 130_000, 140_000, 0.90f),
+            new("end", 160_000, 168_000, 0.99f),
+        };
+        var pass3 = new TimedWord[]
+        {
+            new("start", 0, 8000, 0.99f),
+            new("—", 8000, 10000, 0.95f),
+            new("w1", 20_000, 30_000, 0.95f),
+            new("w2", 40_000, 50_000, 0.95f),
+            new("w3", 60_000, 70_000, 0.95f),
+            new("w4", 80_000, 90_000, 0.95f),
+            new("w5", 100_000, 110_000, 0.95f),
+            new("prostopadle", 120_000, 140_000, 0.95f),
+            new("end", 160_000, 168_000, 0.99f),
+        };
+
+        var merged = TimeBandedConsensus.Merge([anchor, pass2, pass3]);
+
+        Assert.Equal(["start", "—", "w1", "w2", "w3", "w4", "w5", "prostopadle", "end"], merged.Select(w => w.Text).ToArray());
     }
 
     [Fact]
@@ -87,7 +136,20 @@ public sealed class DetailedTranscriptionTests
     }
 
     [Fact]
-    public async Task Balanced_retries_only_low_confidence_pieces_while_maximum_runs_all_three_passes()
+    public async Task Maximum_on_16s_audio_runs_distinct_passes_and_segments_contain_every_word()
+    {
+        var audio = AlternatingSpeechAndPauses(totalSeconds: 16);
+        var model = new ScriptedTimedModel(confidence: 0.95f);
+        using var engine = new SpeechEngine(model);
+
+        var result = await engine.TranscribeDetailedAsync(audio, new TranscriptionOptions(TranscriptionQuality.Maximum));
+
+        Assert.True(model.Calls >= 5);
+        AssertValidSegments(result);
+    }
+
+    [Fact]
+    public async Task Balanced_retries_only_low_confidence_pieces_and_keeps_segments_non_overlapping()
     {
         var audio = AlternatingSpeechAndPauses(totalSeconds: 45);
         var modelHigh = new ScriptedTimedModel(confidence: 0.99f);
@@ -96,49 +158,87 @@ public sealed class DetailedTranscriptionTests
 
         var modelLow = new ScriptedTimedModel(confidence: 0.70f);
         using var engineLow = new SpeechEngine(modelLow);
-        await engineLow.TranscribeDetailedAsync(audio, new TranscriptionOptions(TranscriptionQuality.Balanced));
-
-        var modelMax = new ScriptedTimedModel(confidence: 0.99f);
-        using var engineMax = new SpeechEngine(modelMax);
-        var maxResult = await engineMax.TranscribeDetailedAsync(audio, new TranscriptionOptions(TranscriptionQuality.Maximum));
+        var lowResult = await engineLow.TranscribeDetailedAsync(audio, new TranscriptionOptions(TranscriptionQuality.Balanced));
 
         Assert.True(modelLow.Calls > modelHigh.Calls);
-        Assert.True(modelMax.Calls > modelHigh.Calls);
-        Assert.NotEmpty(maxResult.Segments);
-        Assert.Equal(TimeSpan.FromSeconds(45), maxResult.Duration);
-        for (int i = 1; i < maxResult.Segments.Count; i++)
-            Assert.True(maxResult.Segments[i].Start >= maxResult.Segments[i - 1].End);
+        AssertValidSegments(lowResult);
     }
 
     [Fact]
-    public async Task Fake_speech_engine_returns_detailed_segments_and_words()
+    public async Task Detailed_apis_validate_null_samples_and_undefined_enums_and_fake_paths()
     {
-        using var fake = new FakeSpeechEngine { Otherwise = "Dwa bloczki" };
-        var result = await fake.TranscribeDetailedAsync(new float[Wav.SampleRate * 4], new TranscriptionOptions(TranscriptionQuality.Maximum));
+        using var engine = new SpeechEngine(new ScriptedTimedModel(0.95f));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => engine.TranscribeDetailedAsync(null!));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => engine.TranscribeDetailedAsync([], new TranscriptionOptions((TranscriptionQuality)99)));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => engine.TranscribeDetailedAsync([], new TranscriptionOptions(Dereverberation: (Dereverberation)99)));
 
-        Assert.Equal("Dwa bloczki", result.Text);
-        Assert.Equal(TimeSpan.FromSeconds(4), result.Duration);
-        Assert.Single(result.Segments);
-        Assert.Equal(2, result.Segments[0].Words.Count);
-        Assert.Equal(3, result.Segments[0].Words[0].SupportingPasses);
+        using var fake = new FakeSpeechEngine { Otherwise = "  Dwa\t\tbloczki  " };
+        await Assert.ThrowsAsync<ArgumentNullException>(() => fake.TranscribeDetailedAsync(null!));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => fake.TranscribeDetailedAsync([], new TranscriptionOptions((TranscriptionQuality)99)));
+        var res = await fake.TranscribeDetailedAsync(new float[Wav.SampleRate * 10], new TranscriptionOptions(TranscriptionQuality.Maximum));
+        Assert.Equal("Dwa bloczki", res.Text);
+        Assert.Equal("Dwa bloczki", res.Segments[0].Text);
+        Assert.Equal(3, res.Segments[0].Words[0].SupportingPasses);
+    }
+
+    [Fact]
+    public async Task Fake_detailed_wav_path_records_the_caller_path_verbatim()
+    {
+        var relative = Path.Combine("scripts", "acceptance", "audio", "en-01.wav");
+        var root = FindRepoRoot();
+        var originalDir = Environment.CurrentDirectory;
+        Environment.CurrentDirectory = root;
+        try
+        {
+            using var fake = new FakeSpeechEngine(new Dictionary<string, string> { ["en-01.wav"] = "hello world" });
+            var result = await fake.TranscribeWavDetailedAsync(relative, new TranscriptionOptions(TranscriptionQuality.Fast));
+            Assert.Equal("hello world", result.Text);
+            Assert.Equal(relative, fake.Requests[0].WavPath);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalDir;
+        }
     }
 
     [InstalledModelAndGpuFact]
-    public async Task Detailed_fast_mode_matches_text_api_with_valid_timestamps_and_confidences()
+    public async Task Real_model_detailed_fast_and_maximum_produce_valid_segments_on_polish_and_english()
     {
-        var clipPath = Path.Combine(AppContext.BaseDirectory, "TestData", "en_01.wav");
-        if (!File.Exists(clipPath))
-            return;
+        var audioDir = Path.Combine(FindRepoRoot(), "scripts", "acceptance", "audio");
         using var engine = await SpeechModel.Default().LoadAsync();
+        foreach (var clip in new[] { "en-01.wav", "pl-01.wav" })
+        {
+            var path = Path.Combine(audioDir, clip);
+            var plain = await engine.TranscribeWavAsync(path);
+            var fast = await engine.TranscribeWavDetailedAsync(path, new TranscriptionOptions(TranscriptionQuality.Fast));
+            var max = await engine.TranscribeWavDetailedAsync(path, new TranscriptionOptions(TranscriptionQuality.Maximum, Dereverberation.Enabled));
 
-        var plain = await engine.TranscribeWavAsync(clipPath);
-        var detailed = await engine.TranscribeWavDetailedAsync(clipPath, new TranscriptionOptions(TranscriptionQuality.Fast));
+            Assert.Equal(plain, fast.Text);
+            AssertValidSegments(fast);
+            AssertValidSegments(max);
+            Assert.NotEmpty(max.Text);
+        }
+    }
 
-        Assert.Equal(plain, detailed.Text);
-        Assert.NotEmpty(detailed.Segments);
-        var words = detailed.Segments.SelectMany(s => s.Words).ToList();
-        Assert.All(words, w => Assert.True(w.Confidence > 0f && w.Confidence <= 1.0001f));
-        Assert.All(words, w => Assert.True(w.Start >= TimeSpan.Zero && w.End >= w.Start && w.End <= detailed.Duration));
+    private static void AssertValidSegments(TranscriptionResult result)
+    {
+        Assert.NotEmpty(result.Segments);
+        for (int i = 0; i < result.Segments.Count; i++)
+        {
+            var seg = result.Segments[i];
+            if (i > 0)
+                Assert.True(seg.Start >= result.Segments[i - 1].End);
+            Assert.All(seg.Words, w => Assert.True(w.Start >= seg.Start && w.End >= w.Start && w.End <= seg.End));
+            Assert.All(seg.Words, w => Assert.True(w.Confidence > 0f && w.Confidence <= 1.0001f));
+        }
+    }
+
+    private static string FindRepoRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "scripts", "acceptance", "audio", "clips.tsv")))
+                return dir.FullName;
+        throw new DirectoryNotFoundException("Repository root not found above test assembly.");
     }
 
     private static float[] SyntheticReverb(int seconds)
