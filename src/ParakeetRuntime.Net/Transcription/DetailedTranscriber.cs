@@ -147,7 +147,8 @@ internal static class DetailedTranscriber
         };
     }
 
-    private static double MaxAudioSeconds(IUtteranceRecognizer model) => Math.Max(1.0, model.MaxAudio.TotalSeconds);
+    private static double MaxAudioSeconds(IUtteranceRecognizer model) =>
+        model.MaxAudio.TotalSeconds > 0.0 ? model.MaxAudio.TotalSeconds : 1.0;
 
     private static List<SpeechSegment> RunBalanced(
         IUtteranceRecognizer model,

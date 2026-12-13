@@ -230,6 +230,29 @@ public sealed class DetailedTranscriptionTests
     }
 
     [Fact]
+    public void Time_banded_consensus_does_not_fuse_distant_words_across_multi_second_gap()
+    {
+        List<TimeBandedConsensus.KeyedWord> distantPair =
+        [
+            new("in", "in", 0, 8_000, 0.95f),
+            new("to", "to", 64_000, 72_000, 0.95f),
+        ];
+        List<TimeBandedConsensus.KeyedWord> single = [new("into", "into", 32_000, 40_000, 0.95f)];
+
+        Assert.DoesNotContain(TimeBandedConsensus.Align(distantPair, single), op => op.AEnd - op.AStart == 2);
+        Assert.DoesNotContain(TimeBandedConsensus.Align(single, distantPair), op => op.BEnd - op.BStart == 2);
+
+        TimedWord[] anchor = [new("in", 0, 8_000, 0.95f), new("to", 64_000, 72_000, 0.95f)];
+        TimedWord[] pass2 = [new("in", 0, 8_000, 0.95f), new("to", 64_000, 72_000, 0.95f)];
+        TimedWord[] pass3 = [new("into", 32_000, 40_000, 0.95f)];
+        var merged = TimeBandedConsensus.Merge([anchor, pass2, pass3]);
+
+        Assert.Equal(["in", "to"], merged.Select(w => w.Text).ToArray());
+        Assert.Equal(0, merged[0].StartSample);
+        Assert.Equal(64_000, merged[1].StartSample);
+    }
+
+    [Fact]
     public async Task Maximum_on_16s_audio_runs_distinct_passes_and_segments_contain_every_word()
     {
         var audio = AlternatingSpeechAndPauses(totalSeconds: 16);

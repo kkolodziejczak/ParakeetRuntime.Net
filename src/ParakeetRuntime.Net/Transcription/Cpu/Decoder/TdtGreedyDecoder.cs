@@ -38,10 +38,12 @@ internal sealed class TdtGreedyDecoder
     static float SoftmaxProbability(float[] logits, int n, int chosen)
     {
         float max = logits[chosen];
+        if (!float.IsFinite(max))
+            return 0f;
         double sum = 0.0;
         for (int i = 0; i < n; i++)
             sum += Math.Exp(logits[i] - max);
-        return (float)(1.0 / Math.Max(sum, 1.0));
+        return double.IsFinite(sum) ? (float)(1.0 / Math.Max(sum, 1.0)) : 0f;
     }
 
     sealed class Utterance

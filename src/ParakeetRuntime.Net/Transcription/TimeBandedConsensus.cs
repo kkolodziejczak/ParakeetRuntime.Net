@@ -6,6 +6,7 @@ namespace ParakeetRuntime.Net.Transcription;
 internal static class TimeBandedConsensus
 {
     private const double MaxMatchDistanceSeconds = 0.64;
+    private const long MaxCompoundGapSamples = (long)(0.64 * Wav.SampleRate);
     private const double TimePenaltyScaleSeconds = 0.32;
     private const double BandSlackSeconds = 2.5;
     private const double CompoundMergeCost = 0.15;
@@ -51,7 +52,7 @@ internal static class TimeBandedConsensus
         if (passes.Count == 0)
             return [];
         if (passes.Count == 1)
-            return [.. passes[0]];
+            return ClampMonotonic(FilterNonEmptyWords(passes[0]));
         var keyed = KeyedPassesOf(passes);
         var table = AlignAllPassesToFirst(keyed);
         var merged = CollectConsensusWords(table, keyed[0].Count, passes.Count, emptyWeight);
@@ -359,11 +360,21 @@ internal static class TimeBandedConsensus
         return (start, end, (float)(wSum / Math.Max(count, 1)), count);
     }
 
+    private static List<TimedWord> FilterNonEmptyWords(IReadOnlyList<TimedWord> pass)
+    {
+        var list = new List<TimedWord>(pass.Count);
+        foreach (var w in pass)
+            if (NormalizeKey(w.Text).Length > 0)
+                list.Add(w);
+        return list;
+    }
+
     private static List<TimedWord> ClampMonotonic(List<TimedWord> words)
     {
-        if (words.Count <= 1)
+        if (words.Count == 0)
             return words;
-        var fixedWords = new List<TimedWord>(words.Count) { words[0] };
+        var first = words[0];
+        var fixedWords = new List<TimedWord>(words.Count) { first with { EndSample = Math.Max(first.EndSample, first.StartSample) } };
         for (int i = 1; i < words.Count; i++)
         {
             var prev = fixedWords[^1];
@@ -541,7 +552,7 @@ internal static class TimeBandedConsensus
         var wa = a[i - 1];
         if (wa.Key != b[j - 2].Key + b[j - 1].Key)
             return;
-        if (!CanMatch(wa.StartSample, wa.EndSample, b[j - 2].StartSample, b[j - 1].EndSample))
+        if (!CanCompoundMatch(wa, b[j - 2], b[j - 1]))
             return;
         double cost = CompoundMergeCost + TimePenalty(wa.StartSample, wa.EndSample, b[j - 2].StartSample, b[j - 1].EndSample);
         if (prior + cost < best)
@@ -563,12 +574,16 @@ internal static class TimeBandedConsensus
         var wb = b[j - 1];
         if (a[i - 2].Key + a[i - 1].Key != wb.Key)
             return;
-        if (!CanMatch(a[i - 2].StartSample, a[i - 1].EndSample, wb.StartSample, wb.EndSample))
+        if (!CanCompoundMatch(wb, a[i - 2], a[i - 1]))
             return;
         double cost = CompoundMergeCost + TimePenalty(a[i - 2].StartSample, a[i - 1].EndSample, wb.StartSample, wb.EndSample);
         if (prior + cost < best)
             (best, bestOp) = (prior + cost, OpTwoToOne);
     }
+
+    private static bool CanCompoundMatch(KeyedWord single, KeyedWord first, KeyedWord second) =>
+        second.StartSample - first.EndSample <= MaxCompoundGapSamples
+        && CanMatch(single.StartSample, single.EndSample, first.StartSample, second.EndSample);
 
     private static List<AlignOp> Backtrack(int n, int m, int[] jLo, byte[][] bt)
     {
