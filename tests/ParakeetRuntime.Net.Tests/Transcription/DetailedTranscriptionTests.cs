@@ -28,6 +28,16 @@ public sealed class DetailedTranscriptionTests
     }
 
     [Fact]
+    public void Wpe_match_rms_never_produces_nan_on_overflowing_float_scale()
+    {
+        var scaled = WpeDereverberator.MatchRms([1e35f, 1e35f], [0f, 1e-6f]);
+
+        Assert.All(scaled, v => Assert.True(float.IsFinite(v)));
+        Assert.Equal(0f, scaled[0]);
+        Assert.Equal(1f, scaled[1]);
+    }
+
+    [Fact]
     public void Wpe_dereverberation_honors_cancellation_and_rejects_null()
     {
         Assert.Throws<ArgumentNullException>(() => WpeDereverberator.Process(null!));
@@ -49,6 +59,20 @@ public sealed class DetailedTranscriptionTests
 
         Assert.Equal(0, collisions);
         Assert.Equal(audio.Length, pass2[^1].End);
+    }
+
+    [Fact]
+    public void Default_policy_cuts_match_plain_cutter_exactly_beyond_20_seconds()
+    {
+        var audio = AudioWithQuietestFrameAt662();
+
+        var plain = QuietestPointCutter.Pieces(audio)
+            .Select(r => r.GetOffsetAndLength(audio.Length))
+            .Select(x => (x.Offset, x.Offset + x.Length))
+            .ToList();
+        var detailed = QuietestPointCutter.Pieces(audio, CutPolicy.Default, []);
+
+        Assert.Equal(plain, detailed);
     }
 
     [Fact]
@@ -136,6 +160,55 @@ public sealed class DetailedTranscriptionTests
     }
 
     [Fact]
+    public void Time_banded_consensus_handles_overlapping_compound_merges_and_interior_gaps()
+    {
+        var anchor = new TimedWord[]
+        {
+            new("in", 0, 8000, 0.50f),
+            new("to", 8000, 16000, 0.50f),
+            new("day", 16000, 24000, 0.50f),
+        };
+        var pass2 = new TimedWord[]
+        {
+            new("into", 0, 16000, 0.90f),
+            new("day", 16000, 24000, 0.90f),
+        };
+        var pass3 = new TimedWord[]
+        {
+            new("in", 0, 8000, 0.95f),
+            new("today", 8000, 24000, 0.95f),
+        };
+
+        var overlapMerged = TimeBandedConsensus.Merge([anchor, pass2, pass3]);
+        Assert.Equal(["in", "today"], overlapMerged.Select(w => w.Text).ToArray());
+
+        var gapAnchor = new TimedWord[] { new("prosto", 0, 8000, 0.10f), new("padle", 16000, 24000, 0.10f) };
+        var gapPass2 = new TimedWord[] { new("prostopadle", 0, 24000, 0.10f) };
+        var gapPass3 = new TimedWord[] { new("prosto", 0, 8000, 0.99f), new("bardzo", 8000, 16000, 0.99f), new("padle", 16000, 24000, 0.99f) };
+
+        var gapMerged = TimeBandedConsensus.Merge([gapAnchor, gapPass2, gapPass3]);
+        Assert.Equal(["prosto", "bardzo", "padle"], gapMerged.Select(w => w.Text).ToArray());
+    }
+
+    [Fact]
+    public void Time_banded_consensus_stays_linear_on_long_streams_with_large_count_difference()
+    {
+        var anchor = Enumerable.Range(0, 1500)
+            .Select(i => new TimedWord($"w{i}", i * 4000L, i * 4000L + 3000L, 0.95f))
+            .ToArray();
+        var extraTail = Enumerable.Range(1500, 600)
+            .Select(i => new TimedWord($"extra{i}", i * 4000L, i * 4000L + 3000L, 0.95f))
+            .ToArray();
+        var longer = anchor.Concat(extraTail).ToArray();
+
+        var merged = TimeBandedConsensus.Merge([anchor, longer, longer]);
+
+        Assert.Equal(2100, merged.Count);
+        Assert.Equal("w0", merged[0].Text);
+        Assert.Equal("extra2099", merged[^1].Text);
+    }
+
+    [Fact]
     public async Task Maximum_on_16s_audio_runs_distinct_passes_and_segments_contain_every_word()
     {
         var audio = AlternatingSpeechAndPauses(totalSeconds: 16);
@@ -182,23 +255,42 @@ public sealed class DetailedTranscriptionTests
     }
 
     [Fact]
+    public async Task Detailed_wav_apis_validate_null_and_options_asynchronously_before_io()
+    {
+        using var real = new SpeechEngine(new ScriptedTimedModel(0.95f));
+        using var fake = new FakeSpeechEngine();
+        await AssertDetailedWavValidation(real);
+        await AssertDetailedWavValidation(fake);
+    }
+
+    [Fact]
+    public async Task Detailed_multipass_sanitizes_non_finite_samples_for_every_pass()
+    {
+        var audio = AlternatingSpeechAndPauses(totalSeconds: 16);
+        audio[1234] = float.NaN;
+        audio[5678] = float.PositiveInfinity;
+        var finiteGuard = new FiniteCheckingModel();
+        using var engine = new SpeechEngine(finiteGuard);
+
+        var result = await engine.TranscribeDetailedAsync(audio, new TranscriptionOptions(TranscriptionQuality.Maximum, Dereverberation.Enabled));
+
+        Assert.True(finiteGuard.Calls >= 5);
+        Assert.True(float.IsNaN(audio[1234]));
+        AssertValidSegments(result);
+    }
+
+    [Fact]
     public async Task Fake_detailed_wav_path_records_the_caller_path_verbatim()
     {
-        var relative = Path.Combine("scripts", "acceptance", "audio", "en-01.wav");
-        var root = FindRepoRoot();
-        var originalDir = Environment.CurrentDirectory;
-        Environment.CurrentDirectory = root;
-        try
-        {
-            using var fake = new FakeSpeechEngine(new Dictionary<string, string> { ["en-01.wav"] = "hello world" });
-            var result = await fake.TranscribeWavDetailedAsync(relative, new TranscriptionOptions(TranscriptionQuality.Fast));
-            Assert.Equal("hello world", result.Text);
-            Assert.Equal(relative, fake.Requests[0].WavPath);
-        }
-        finally
-        {
-            Environment.CurrentDirectory = originalDir;
-        }
+        var fullPath = Path.Combine(FindRepoRoot(), "scripts", "acceptance", "audio", "en-01.wav");
+        var relative = Path.GetRelativePath(Environment.CurrentDirectory, fullPath);
+        Assert.False(Path.IsPathRooted(relative));
+
+        using var fake = new FakeSpeechEngine(new Dictionary<string, string> { ["en-01.wav"] = "hello world" });
+        var result = await fake.TranscribeWavDetailedAsync(relative, new TranscriptionOptions(TranscriptionQuality.Fast));
+
+        Assert.Equal("hello world", result.Text);
+        Assert.Equal(relative, fake.Requests[0].WavPath);
     }
 
     [InstalledModelAndGpuFact]
@@ -286,6 +378,48 @@ public sealed class DetailedTranscriptionTests
                 list.Add(new TimedWord("hello", start, end, confidence));
             }
             return list;
+        }
+
+        public void Dispose() { }
+    }
+
+    private static async Task AssertDetailedWavValidation(ISpeechEngine engine)
+    {
+        var bad = new TranscriptionOptions((TranscriptionQuality)99);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        var nullPathTask = engine.TranscribeWavDetailedAsync((string)null!);
+        var nullStreamTask = engine.TranscribeWavDetailedAsync((Stream)null!);
+        var badPathTask = engine.TranscribeWavDetailedAsync("missing-file-should-not-be-opened.wav", bad, cancelled.Token);
+        var badStreamTask = engine.TranscribeWavDetailedAsync(Stream.Null, bad, cancelled.Token);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => nullPathTask);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => nullStreamTask);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => badPathTask);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => badStreamTask);
+    }
+
+    private static float[] AudioWithQuietestFrameAt662()
+    {
+        var samples = new float[25 * Wav.SampleRate];
+        Array.Fill(samples, 0.2f);
+        Array.Clear(samples, 657 * 480, 10 * 480);
+        return samples;
+    }
+
+    private sealed class FiniteCheckingModel : IUtteranceRecognizer
+    {
+        public int Calls { get; private set; }
+        public string BackendName => "Fake";
+        public bool IsUsingGpu => false;
+        public string Transcribe(float[] samples16KhzMono) => "ok";
+
+        public IReadOnlyList<TimedWord> TranscribeWords(float[] samples16KhzMono, long baseSampleOffset)
+        {
+            Calls++;
+            Assert.All(samples16KhzMono, v => Assert.True(float.IsFinite(v)));
+            return [new TimedWord("ok", baseSampleOffset, baseSampleOffset + 1280, 0.95f)];
         }
 
         public void Dispose() { }

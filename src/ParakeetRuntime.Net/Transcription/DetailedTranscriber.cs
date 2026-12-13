@@ -28,18 +28,39 @@ internal static class DetailedTranscriber
         var duration = SamplesToTime(rawSamples.Length);
         if (rawSamples.Length == 0)
             return new TranscriptionResult(string.Empty, duration, []);
+        var cleanRaw = SanitizeIfNeeded(rawSamples);
         var primary = options.Dereverberation == Dereverberation.Enabled
-            ? WpeDereverberator.Process(rawSamples, cancellationToken)
-            : rawSamples;
+            ? WpeDereverberator.Process(cleanRaw, cancellationToken)
+            : cleanRaw;
         var segments = options.Quality switch
         {
             TranscriptionQuality.Fast => RunFast(model, primary, cancellationToken),
-            TranscriptionQuality.Balanced => RunBalanced(model, rawSamples, primary, cancellationToken),
-            TranscriptionQuality.Maximum => RunMaximum(model, rawSamples, primary, cancellationToken),
+            TranscriptionQuality.Balanced => RunBalanced(model, cleanRaw, primary, cancellationToken),
+            TranscriptionQuality.Maximum => RunMaximum(model, cleanRaw, primary, cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(options), options.Quality, "Unknown transcription quality."),
         };
         string fullText = string.Join(' ', segments.Select(s => s.Text));
         return new TranscriptionResult(fullText, duration, segments);
+    }
+
+    private static float[] SanitizeIfNeeded(float[] samples)
+    {
+        int bad = FirstNonFiniteIndex(samples);
+        if (bad < 0)
+            return samples;
+        var clean = new float[samples.Length];
+        Array.Copy(samples, clean, bad);
+        for (int i = bad; i < samples.Length; i++)
+            clean[i] = float.IsFinite(samples[i]) ? samples[i] : 0f;
+        return clean;
+    }
+
+    private static int FirstNonFiniteIndex(float[] samples)
+    {
+        for (int i = 0; i < samples.Length; i++)
+            if (!float.IsFinite(samples[i]))
+                return i;
+        return -1;
     }
 
     private static List<SpeechSegment> RunFast(IUtteranceRecognizer model, float[] primary, CancellationToken ct)

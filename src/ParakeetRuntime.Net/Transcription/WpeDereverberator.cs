@@ -457,14 +457,14 @@ internal static class WpeDereverberator
                 output[i] /= windowSum[i];
     }
 
-    private static float[] MatchRms(float[] source, float[] processed)
+    internal static float[] MatchRms(float[] source, float[] processed)
     {
         double inRms = Rms(source), outRms = Rms(processed);
-        if (!ValidScaleInputs(inRms, outRms))
+        double scale = ValidScaleInputs(inRms, outRms) ? inRms / outRms : double.NaN;
+        if (!double.IsFinite(scale))
             return source;
-        float scale = (float)(inRms / outRms);
         for (int i = 0; i < processed.Length; i++)
-            processed[i] = float.IsFinite(processed[i]) ? Math.Clamp(processed[i] * scale, -1f, 1f) : 0f;
+            processed[i] = float.IsFinite(processed[i]) ? (float)Math.Clamp(processed[i] * scale, -1.0, 1.0) : 0f;
         return processed;
     }
 

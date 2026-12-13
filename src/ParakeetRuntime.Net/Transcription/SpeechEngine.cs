@@ -167,8 +167,11 @@ public sealed class SpeechEngine : ISpeechEngine
         TranscriptionOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(path);
+        var effective = options ?? TranscriptionOptions.Default;
+        effective.Validate();
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
-        return await TranscribeWavDetailedAsync(file, options, cancellationToken).ConfigureAwait(false);
+        return await TranscribeWavDetailedAsync(file, effective, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -179,8 +182,11 @@ public sealed class SpeechEngine : ISpeechEngine
         TranscriptionOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(wav);
+        var effective = options ?? TranscriptionOptions.Default;
+        effective.Validate();
         var samples = await Task.Run(() => WavAudio.Read16KhzMono(wav), cancellationToken).ConfigureAwait(false);
-        return await TranscribeDetailedAsync(samples, options, cancellationToken).ConfigureAwait(false);
+        return await TranscribeDetailedAsync(samples, effective, cancellationToken).ConfigureAwait(false);
     }
 
     private static Task<TranscriptionResult> RunDetailedWhileHoldingTheLock(

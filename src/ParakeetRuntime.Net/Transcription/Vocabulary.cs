@@ -72,8 +72,8 @@ internal sealed class Vocabulary(string[] pieces)
         var status = Rune.DecodeFromUtf8(raw.AsSpan(pos), out var rune, out int consumed);
         int step = Math.Max(consumed, 1);
         string text = status == OperationStatus.Done ? rune.ToString() : "\uFFFD";
-        foreach (char ch in text)
-            chars.Add(new TaggedChar(ch, pos, step));
+        for (int i = 0; i < text.Length; i++)
+            chars.Add(new TaggedChar(text[i], pos, i == 0 ? step : 0));
         return step;
     }
 
@@ -177,7 +177,7 @@ internal sealed class Vocabulary(string[] pieces)
 
         private void IncludeByte(TaggedByte tb)
         {
-            if (tb.TokenIndex == lastTokenIndex)
+            if (tb.TokenIndex <= lastTokenIndex)
                 return;
             lastTokenIndex = tb.TokenIndex;
             MinFrame = Math.Min(MinFrame, tb.Token.Frame);

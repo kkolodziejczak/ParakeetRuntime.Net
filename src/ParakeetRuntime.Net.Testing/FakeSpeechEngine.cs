@@ -136,6 +136,7 @@ public sealed class FakeSpeechEngine : ISpeechEngine
         TranscriptionOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(path);
         var effective = options ?? TranscriptionOptions.Default;
         effective.Validate();
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
@@ -143,14 +144,15 @@ public sealed class FakeSpeechEngine : ISpeechEngine
     }
 
     /// <inheritdoc />
-    public Task<TranscriptionResult> TranscribeWavDetailedAsync(
+    public async Task<TranscriptionResult> TranscribeWavDetailedAsync(
         Stream wav,
         TranscriptionOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(wav);
         var effective = options ?? TranscriptionOptions.Default;
         effective.Validate();
-        return TranscribeStreamDetailedAsync(wav, (wav as FileStream)?.Name, effective, cancellationToken);
+        return await TranscribeStreamDetailedAsync(wav, (wav as FileStream)?.Name, effective, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<TranscriptionResult> TranscribeStreamDetailedAsync(
