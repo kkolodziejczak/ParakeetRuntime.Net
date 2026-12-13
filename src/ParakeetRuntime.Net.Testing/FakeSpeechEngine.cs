@@ -117,6 +117,57 @@ public sealed class FakeSpeechEngine : ISpeechEngine
     public Task<string> TranscribeWavAsync(Stream wav, CancellationToken cancellationToken = default) =>
         TranscribeStreamAsync(wav, (wav as FileStream)?.Name, cancellationToken);
 
+    /// <inheritdoc />
+    public async Task<TranscriptionResult> TranscribeDetailedAsync(
+        float[] samples16KhzMono,
+        TranscriptionOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var text = await AnswerAsync(new TranscriptionRequest(null, samples16KhzMono), cancellationToken).ConfigureAwait(false);
+        return DetailedResultOf(text, samples16KhzMono.Length, options ?? TranscriptionOptions.Default);
+    }
+
+    /// <inheritdoc />
+    public async Task<TranscriptionResult> TranscribeWavDetailedAsync(
+        string path,
+        TranscriptionOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+        return await TranscribeWavDetailedAsync(file, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<TranscriptionResult> TranscribeWavDetailedAsync(
+        Stream wav,
+        TranscriptionOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var samples = await Task.Run(() => WavAudio.Read16KhzMono(wav), cancellationToken).ConfigureAwait(false);
+        var text = await AnswerAsync(new TranscriptionRequest((wav as FileStream)?.Name, samples), cancellationToken).ConfigureAwait(false);
+        return DetailedResultOf(text, samples.Length, options ?? TranscriptionOptions.Default);
+    }
+
+    private static TranscriptionResult DetailedResultOf(string text, int sampleCount, TranscriptionOptions options)
+    {
+        var duration = TimeSpan.FromSeconds(sampleCount / (double)Wav.SampleRate);
+        var trimmed = text.Trim();
+        if (trimmed.Length == 0)
+            return new TranscriptionResult(string.Empty, duration, []);
+        var words = FakeWordsOf(trimmed, duration, options.Quality == TranscriptionQuality.Maximum ? 3 : 1);
+        return new TranscriptionResult(trimmed, duration, [new SpeechSegment(trimmed, TimeSpan.Zero, duration, words)]);
+    }
+
+    private static SpeechWord[] FakeWordsOf(string text, TimeSpan duration, int passes)
+    {
+        var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var words = new SpeechWord[parts.Length];
+        double step = duration.TotalSeconds / Math.Max(parts.Length, 1);
+        for (int i = 0; i < parts.Length; i++)
+            words[i] = new SpeechWord(parts[i], TimeSpan.FromSeconds(i * step), TimeSpan.FromSeconds((i + 1) * step), 1f, passes);
+        return words;
+    }
+
     private async Task<string> TranscribeStreamAsync(Stream wav, string? wavPath, CancellationToken cancellationToken)
     {
         var samples = await Task.Run(() => WavAudio.Read16KhzMono(wav), cancellationToken).ConfigureAwait(false);

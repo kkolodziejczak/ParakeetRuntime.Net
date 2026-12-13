@@ -72,6 +72,17 @@ internal sealed class ParakeetModel : IUtteranceRecognizer
 
     public string Transcribe(float[] audio16KhzMono) => Transcribe(audio16KhzMono, out _);
 
+    public IReadOnlyList<TimedWord> TranscribeWords(float[] audio16KhzMono, long baseSampleOffset)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (audio16KhzMono.Length == 0)
+            return [];
+        ThrowIfLongerThanMaxAudio(audio16KhzMono);
+        if (gpu is { } running && TryTranscribeWordsOnGpu(running, audio16KhzMono, baseSampleOffset, out var words))
+            return words;
+        return TranscribeWordsOnCpu(audio16KhzMono, baseSampleOffset);
+    }
+
     public string Transcribe(float[] audio16KhzMono, out TranscribeProfile profile)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -80,18 +91,24 @@ internal sealed class ParakeetModel : IUtteranceRecognizer
             profile = default;
             return string.Empty;
         }
-        if (audio16KhzMono.Length > MaxAudio.TotalSeconds * Wav.SampleRate)
-            throw new ArgumentException($"Audio longer than {MaxAudio.TotalSeconds:F0} s cannot be transcribed in one piece.", nameof(audio16KhzMono));
+        ThrowIfLongerThanMaxAudio(audio16KhzMono);
         if (gpu is { } running && TryTranscribeOnGpu(running, audio16KhzMono, out var text, out profile))
             return text;
         return TranscribeOnCpu(audio16KhzMono, out profile);
+    }
+
+    private void ThrowIfLongerThanMaxAudio(float[] audio16KhzMono)
+    {
+        if (audio16KhzMono.Length > MaxAudio.TotalSeconds * Wav.SampleRate)
+            throw new ArgumentException($"Audio longer than {MaxAudio.TotalSeconds:F0} s cannot be transcribed in one piece.", nameof(audio16KhzMono));
     }
 
     private bool TryTranscribeOnGpu(ParakeetGpu running, float[] audio16KhzMono, out string text, out TranscribeProfile profile)
     {
         try
         {
-            text = vocabulary.TextOf(TokensOnGpu(running, audio16KhzMono, out profile));
+            var tokens = TokensOnGpu(running, audio16KhzMono, out profile);
+            text = vocabulary.TextOf([.. tokens.Select(token => token.Id)]);
             return true;
         }
         catch (Exception ex) when (IsGpuDeviceLost(ex))
@@ -102,7 +119,23 @@ internal sealed class ParakeetModel : IUtteranceRecognizer
         }
     }
 
-    private List<int> TokensOnGpu(ParakeetGpu running, float[] audio16KhzMono, out TranscribeProfile profile)
+    private bool TryTranscribeWordsOnGpu(ParakeetGpu running, float[] audio16KhzMono, long baseSampleOffset, out List<TimedWord> words)
+    {
+        try
+        {
+            var tokens = TokensOnGpu(running, audio16KhzMono, out _);
+            words = vocabulary.TimedWordsOf(tokens, baseSampleOffset, baseSampleOffset + audio16KhzMono.Length);
+            return true;
+        }
+        catch (Exception ex) when (IsGpuDeviceLost(ex))
+        {
+            RetireGpu();
+            words = [];
+            return false;
+        }
+    }
+
+    private List<DecodedToken> TokensOnGpu(ParakeetGpu running, float[] audio16KhzMono, out TranscribeProfile profile)
     {
         if (running.CanRunGpuMel)
         {
@@ -124,6 +157,12 @@ internal sealed class ParakeetModel : IUtteranceRecognizer
     {
         cpu ??= LoadCpuFromTheModelFile();
         return cpu.Transcribe(audio16KhzMono, BenchmarkClock, out profile);
+    }
+
+    private List<TimedWord> TranscribeWordsOnCpu(float[] audio16KhzMono, long baseSampleOffset)
+    {
+        cpu ??= LoadCpuFromTheModelFile();
+        return cpu.TranscribeWords(audio16KhzMono, baseSampleOffset, BenchmarkClock, out _);
     }
 
     private CpuRecognizer LoadCpuFromTheModelFile()

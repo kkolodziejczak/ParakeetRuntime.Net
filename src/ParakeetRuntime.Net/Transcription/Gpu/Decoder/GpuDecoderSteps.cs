@@ -170,7 +170,7 @@ internal sealed class GpuDecoderSteps(D3D12Device gpu, GpuPipelines pipelines, G
         batch.ToState(tokens.Tokens, D3D12_RESOURCE_STATE_COPY_SOURCE);
         gpu.Barriers(batch.Recorded);
         gpu.CopyBuffer(state.StateReadback, state.State, DecoderStateBytes);
-        gpu.CopyBuffer(tokens.Readback, tokens.Tokens, (ulong)InlineTokenCopyCount * sizeof(uint));
+        gpu.CopyBuffer(tokens.Readback, tokens.Tokens, (ulong)InlineTokenCopyCount * TokenBuffers.BytesPerToken);
         if (resolveTimestamps)
             gpu.ResolveTimestamps(GpuTdtDecoder.FirstBatchStartSlot, 2, state.TimestampReadback, 0);
     }

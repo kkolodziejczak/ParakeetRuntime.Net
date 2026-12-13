@@ -30,6 +30,18 @@ internal sealed class CpuRecognizer
 
     public string Transcribe(float[] audio16KhzMono, StageClock? clock, out TranscribeProfile profile)
     {
+        var tokens = DecodeTokens(audio16KhzMono, clock, out profile);
+        return vocabulary.TextOf([.. tokens.Select(token => token.Id)]);
+    }
+
+    public List<TimedWord> TranscribeWords(float[] audio16KhzMono, long baseSampleOffset, StageClock? clock, out TranscribeProfile profile)
+    {
+        var tokens = DecodeTokens(audio16KhzMono, clock, out profile);
+        return vocabulary.TimedWordsOf(tokens, baseSampleOffset, baseSampleOffset + audio16KhzMono.Length);
+    }
+
+    private List<DecodedToken> DecodeTokens(float[] audio16KhzMono, StageClock? clock, out TranscribeProfile profile)
+    {
         var started = Stopwatch.GetTimestamp();
         clock?.Start();
         var feats = mel.Compute(audio16KhzMono, out int frames);
@@ -40,13 +52,13 @@ internal sealed class CpuRecognizer
         var subsamplingDone = Stopwatch.GetTimestamp();
         encoder.Encode(x, T, clock);
         var encoderDone = Stopwatch.GetTimestamp();
-        var text = vocabulary.TextOf(decoder.Decode(x, T));
+        var tokens = decoder.DecodeWithTimings(x, T);
         clock?.Lap("decoder");
         profile = new TranscribeProfile(
             TranscribeProfile.Milliseconds(started, melDone), TranscribeProfile.Milliseconds(melDone, subsamplingDone),
             TranscribeProfile.Milliseconds(subsamplingDone, encoderDone), TranscribeProfile.Milliseconds(encoderDone, Stopwatch.GetTimestamp()));
         ReleaseScratchAfterLongUtterances(T);
-        return text;
+        return tokens;
     }
 
     void ReleaseScratchAfterLongUtterances(int T)

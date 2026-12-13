@@ -79,7 +79,7 @@ internal sealed class ParakeetGpu : IDisposable
         }
     }
 
-    public List<int> TranscribeAudio(float[] audio, out double encMs, out double decMs)
+    public List<DecodedToken> TranscribeAudio(float[] audio, out double encMs, out double decMs)
     {
         var t0 = Stopwatch.GetTimestamp();
         int frames = audio.Length / mel.Hop + 1;
@@ -103,7 +103,7 @@ internal sealed class ParakeetGpu : IDisposable
         return RunFromFeatsInOpenCommandList(t0, new Utterance(grid, T, melBuffers, encoderBuffers, tokens), out encMs, out decMs);
     }
 
-    public List<int> TranscribeFromMel(float[] feats, int frames, out double encMs, out double decMs)
+    public List<DecodedToken> TranscribeFromMel(float[] feats, int frames, out double encMs, out double decMs)
     {
         var t0 = Stopwatch.GetTimestamp();
         var grid = SubsamplingGrid.Of(frames, mel.Mels);
@@ -122,7 +122,7 @@ internal sealed class ParakeetGpu : IDisposable
 
     private readonly record struct Utterance(SubsamplingGrid Grid, int Frames, MelBuffers Mel, EncoderBuffers Encoder, TokenBuffers Tokens);
 
-    private List<int> RunFromFeatsInOpenCommandList(long t0, Utterance utterance, out double encMs, out double decMs)
+    private List<DecodedToken> RunFromFeatsInOpenCommandList(long t0, Utterance utterance, out double encMs, out double decMs)
     {
         var x = new EncoderActivations(utterance.Encoder);
         subsampling.Record(utterance.Grid, utterance.Frames, utterance.Mel, x.Wide, x.X);
@@ -140,7 +140,7 @@ internal sealed class ParakeetGpu : IDisposable
             : DecodeInTheEncoderSubmit(t0, utterance, out encMs, out decMs);
     }
 
-    private List<int> DecodeInSubmitsOfItsOwn(long t0, Utterance utterance, out double encMs, out double decMs)
+    private List<DecodedToken> DecodeInSubmitsOfItsOwn(long t0, Utterance utterance, out double encMs, out double decMs)
     {
         var encoderProjection = utterance.Encoder.EncoderProjection;
         gpu.ExecuteAndWait();
@@ -157,7 +157,7 @@ internal sealed class ParakeetGpu : IDisposable
         return tokens;
     }
 
-    private List<int> DecodeInTheEncoderSubmit(long t0, Utterance utterance, out double encMs, out double decMs)
+    private List<DecodedToken> DecodeInTheEncoderSubmit(long t0, Utterance utterance, out double encMs, out double decMs)
     {
         var encoderProjection = utterance.Encoder.EncoderProjection;
         bool timeOnTheGpu = gpu.HasTimestamps;

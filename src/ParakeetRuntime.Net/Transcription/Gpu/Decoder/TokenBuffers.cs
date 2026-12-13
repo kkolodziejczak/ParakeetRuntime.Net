@@ -4,6 +4,9 @@ namespace ParakeetRuntime.Net.Transcription.Gpu.Decoder;
 
 internal sealed class TokenBuffers : IDisposable
 {
+    public const int WordsPerToken = 3;
+    public const ulong BytesPerToken = WordsPerToken * sizeof(uint);
+
     private readonly OwnedGpuBuffers owned;
 
     public int Capacity { get; }
@@ -14,7 +17,7 @@ internal sealed class TokenBuffers : IDisposable
     {
         this.owned = owned;
         Capacity = capacity;
-        ulong bytes = (ulong)capacity * sizeof(uint);
+        ulong bytes = (ulong)capacity * BytesPerToken;
         Tokens = owned.Add(gpu.CreateDefaultBuffer(bytes, allowUav: true));
         Readback = owned.Add(gpu.CreateReadbackBuffer(bytes));
     }

@@ -331,9 +331,34 @@ void ArgMaxAndStepMain(uint3 gtid : SV_GroupThreadID)
         GroupMemoryBarrierWithGroupSync();
     }
 
+    const uint winningTok = sMaxIdx[0];
+    const float maxLogit = sMaxVal[0];
+    const bool emitting = active && (winningTok != blank);
+
+    float expPart = 0.0f;
+    if (emitting)
+    {
+        for (uint i = tid; i < vocab; i += 256u)
+        {
+            float v = asfloat(In0.Load(i << 2));
+            expPart += exp(v - maxLogit);
+        }
+    }
+    sMaxVal[tid] = expPart;
+    GroupMemoryBarrierWithGroupSync();
+
+    [unroll]
+    for (uint s2 = 128u; s2 > 0u; s2 >>= 1)
+    {
+        if (tid < s2)
+            sMaxVal[tid] += sMaxVal[tid + s2];
+        GroupMemoryBarrierWithGroupSync();
+    }
+
     if (active && tid == 0u)
     {
-        uint tok = sMaxIdx[0];
+        uint tok = winningTok;
+        float confidence = emitting ? rcp(max(sMaxVal[0], 1.0f)) : 0.0f;
         uint bestDur = 0;
         float bestDurVal = asfloat(In0.Load(vocab << 2));
         for (uint d = 1u; d < numDur; d++)
@@ -358,7 +383,12 @@ void ArgMaxAndStepMain(uint3 gtid : SV_GroupThreadID)
         {
             uint tc = Out0.Load(DecStateTokenCountByte);
             if (tc < maxTokens)
-                Out1.Store(tc << 2, tok);
+            {
+                uint baseWord = tc * 3u;
+                Out1.Store(baseWord << 2, tok);
+                Out1.Store((baseWord + 1u) << 2, t);
+                Out1.Store((baseWord + 2u) << 2, asuint(confidence));
+            }
             Out0.Store(DecStateTokenCountByte, tc + 1u);
             Out0.Store(DecStateLastTokenByte, tok);
             needPred = 1u;

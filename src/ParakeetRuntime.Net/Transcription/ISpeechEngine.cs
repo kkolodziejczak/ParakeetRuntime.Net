@@ -40,4 +40,31 @@ public interface ISpeechEngine : IDisposable
     /// <param name="cancellationToken">Cancels the wait for an earlier transcription, and stops between pieces of long audio.</param>
     /// <returns>The text.</returns>
     Task<string> TranscribeWavAsync(Stream wav, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Transcribes audio of any length and returns timed segments, words, and confidences; see <see cref="SpeechEngine.TranscribeDetailedAsync"/>.
+    /// </summary>
+    /// <param name="samples16KhzMono">The audio: 16 kHz mono samples in the range -1 to 1.</param>
+    /// <param name="options">Quality and dereverberation settings; defaults to <see cref="TranscriptionOptions.Default"/>.</param>
+    /// <param name="cancellationToken">Cancels the wait for an earlier transcription, and stops between pieces.</param>
+    /// <returns>The detailed transcription result.</returns>
+    Task<TranscriptionResult> TranscribeDetailedAsync(float[] samples16KhzMono, TranscriptionOptions? options = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Transcribes a WAV file of any length with timestamps and optional multi-pass consensus.
+    /// </summary>
+    /// <param name="path">The WAV file.</param>
+    /// <param name="options">Quality and dereverberation settings; defaults to <see cref="TranscriptionOptions.Default"/>.</param>
+    /// <param name="cancellationToken">Cancels the wait for an earlier transcription, and stops between pieces.</param>
+    /// <returns>The detailed transcription result.</returns>
+    Task<TranscriptionResult> TranscribeWavDetailedAsync(string path, TranscriptionOptions? options = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Transcribes a WAV stream of any length with timestamps and optional multi-pass consensus.
+    /// </summary>
+    /// <param name="wav">The WAV audio, read from its current position; left open.</param>
+    /// <param name="options">Quality and dereverberation settings; defaults to <see cref="TranscriptionOptions.Default"/>.</param>
+    /// <param name="cancellationToken">Cancels the wait for an earlier transcription, and stops between pieces.</param>
+    /// <returns>The detailed transcription result.</returns>
+    Task<TranscriptionResult> TranscribeWavDetailedAsync(Stream wav, TranscriptionOptions? options = null, CancellationToken cancellationToken = default);
 }

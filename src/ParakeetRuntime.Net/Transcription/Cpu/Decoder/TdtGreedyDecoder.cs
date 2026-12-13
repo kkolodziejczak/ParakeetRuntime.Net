@@ -19,7 +19,11 @@ internal sealed class TdtGreedyDecoder
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public List<int> Decode(float[] encoded, int T)
+    public List<int> Decode(float[] encoded, int T) =>
+        [.. DecodeWithTimings(encoded, T).Select(token => token.Id)];
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public List<DecodedToken> DecodeWithTimings(float[] encoded, int T)
     {
         var utterance = new Utterance(this, joint.ProjectEncoder(encoded, T));
         for (int t = 0; t < T;)
@@ -29,6 +33,16 @@ internal sealed class TdtGreedyDecoder
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     static int ArgMax(float[] a, int from, int n) { int best = from; for (int i = from + 1; i < from + n; i++) if (a[i] > a[best]) best = i; return best - from; }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    static float SoftmaxProbability(float[] logits, int n, int chosen)
+    {
+        float max = logits[chosen];
+        double sum = 0.0;
+        for (int i = 0; i < n; i++)
+            sum += Math.Exp(logits[i] - max);
+        return (float)(1.0 / Math.Max(sum, 1.0));
+    }
 
     sealed class Utterance
     {
@@ -46,7 +60,7 @@ internal sealed class TdtGreedyDecoder
             logits = new float[decoder.joint.Outputs];
         }
 
-        public List<int> Tokens { get; } = [];
+        public List<DecodedToken> Tokens { get; } = [];
 
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public int FrameAfter(int t)
@@ -67,13 +81,13 @@ internal sealed class TdtGreedyDecoder
             int token = ArgMax(logits, 0, decoder.vocabulary), skip = decoder.durations[ArgMax(logits, decoder.vocabulary, decoder.durations.Length)];
             if (token == decoder.blank)
                 return skip == 0 ? BlankWithoutDurationMovesOneFrame : skip;
-            Emit(token);
+            Emit(token, t, SoftmaxProbability(logits, decoder.vocabulary, token));
             return skip;
         }
 
-        void Emit(int token)
+        void Emit(int token, int frame, float confidence)
         {
-            Tokens.Add(token);
+            Tokens.Add(new DecodedToken(token, frame, confidence));
             (var output, h, c) = decoder.prediction.Feed(token, h, c);
             predictionProjection = decoder.joint.ProjectPrediction(output);
         }

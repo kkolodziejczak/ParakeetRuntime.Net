@@ -59,7 +59,7 @@ internal sealed unsafe class GpuTdtDecoder : IDisposable
     public void LearnStepTime(double submitMs, int batchSteps) =>
         msPerDecodeStep = DecodeBatchSize.LearnedMsPerStep(msPerDecodeStep, submitMs, batchSteps);
 
-    public List<int> FinishDecoding(int frames, int stepsSoFar, GpuBuffer encoderProjection, TokenBuffers tokens)
+    public List<DecodedToken> FinishDecoding(int frames, int stepsSoFar, GpuBuffer encoderProjection, TokenBuffers tokens)
     {
         var (frame, tokenCount) = ReadState();
         int stepLimit = Math.Max(frames * (shape.MaxSymbolsPerStep + 1) + StepLimitSlack, SmallestStepLimit);
@@ -93,19 +93,22 @@ internal sealed unsafe class GpuTdtDecoder : IDisposable
         return read;
     }
 
-    private List<int> ReadTokens(uint tokenCount, TokenBuffers tokens)
+    private List<DecodedToken> ReadTokens(uint tokenCount, TokenBuffers tokens)
     {
         if (tokenCount > (uint)tokens.Capacity)
             throw new InvalidOperationException($"GPU decoded {tokenCount} tokens, exceeding buffer capacity {tokens.Capacity}.");
         int count = (int)tokenCount;
-        var read = new List<int>(count);
+        var read = new List<DecodedToken>(count);
         if (count == 0)
             return read;
         if (count > GpuDecoderSteps.InlineTokenCopyCount)
             CopyAllTokensToTheReadback(tokens, count);
         var p = (uint*)tokens.Readback.Map(forRead: true);
         for (int i = 0; i < count; i++)
-            read.Add((int)p[i]);
+        {
+            int o = i * TokenBuffers.WordsPerToken;
+            read.Add(new DecodedToken((int)p[o], (int)p[o + 1], BitConverter.UInt32BitsToSingle(p[o + 2])));
+        }
         tokens.Readback.Unmap(wasWritten: false);
         return read;
     }
@@ -114,7 +117,7 @@ internal sealed unsafe class GpuTdtDecoder : IDisposable
     {
         gpu.BeginCommands();
         gpu.Transition(tokens.Tokens, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        gpu.CopyBuffer(tokens.Readback, tokens.Tokens, (ulong)count * sizeof(uint));
+        gpu.CopyBuffer(tokens.Readback, tokens.Tokens, (ulong)count * TokenBuffers.BytesPerToken);
         gpu.ExecuteAndWait();
     }
 

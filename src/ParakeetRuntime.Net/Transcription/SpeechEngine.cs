@@ -123,6 +123,80 @@ public sealed class SpeechEngine : ISpeechEngine
     }
 
     /// <summary>
+    /// Transcribes audio of any length and returns segments, 80 ms frame-aligned word timestamps, and token confidences.
+    /// </summary>
+    /// <param name="samples16KhzMono">The audio: 16 kHz mono samples in the range -1 to 1.</param>
+    /// <param name="options">Quality and dereverberation settings; defaults to <see cref="TranscriptionOptions.Default"/>.</param>
+    /// <param name="cancellationToken">Cancels the wait for an earlier transcription, and stops between pieces.</param>
+    /// <returns>The detailed transcription result; empty segments for empty or silent audio.</returns>
+    /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    public async Task<TranscriptionResult> TranscribeDetailedAsync(
+        float[] samples16KhzMono,
+        TranscriptionOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var effective = options ?? TranscriptionOptions.Default;
+        await oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var running = modelUntilDisposed;
+            ObjectDisposedException.ThrowIf(running is null, this);
+            try
+            {
+                return await RunDetailedWhileHoldingTheLock(running, samples16KhzMono, effective, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                SyncBackendState(running);
+            }
+        }
+        finally
+        {
+            oneAtATime.Release();
+        }
+    }
+
+    /// <summary>
+    /// Transcribes a WAV file of any length and returns timed segments and word confidences.
+    /// </summary>
+    public async Task<TranscriptionResult> TranscribeWavDetailedAsync(
+        string path,
+        TranscriptionOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+        return await TranscribeWavDetailedAsync(file, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Transcribes a WAV stream of any length and returns timed segments and word confidences.
+    /// </summary>
+    public async Task<TranscriptionResult> TranscribeWavDetailedAsync(
+        Stream wav,
+        TranscriptionOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var samples = await Task.Run(() => WavAudio.Read16KhzMono(wav), cancellationToken).ConfigureAwait(false);
+        return await TranscribeDetailedAsync(samples, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static Task<TranscriptionResult> RunDetailedWhileHoldingTheLock(
+        IUtteranceRecognizer model,
+        float[] samples16KhzMono,
+        TranscriptionOptions options,
+        CancellationToken stopBetweenPieces) =>
+        Task.Run(() => DetailedTranscriber.Transcribe(model, samples16KhzMono, options, stopBetweenPieces));
+
+    private void SyncBackendState(IUtteranceRecognizer running)
+    {
+        Backend = running.BackendName;
+        IsUsingGpu = running.IsUsingGpu;
+        if (!running.IsUsingGpu)
+            FreeTheCpuPathsBuffersInTheBackground();
+    }
+
+    /// <summary>
     /// Releases the model and its GPU resources, and returns the model's managed memory to the system
     /// right away. Waits for a running transcription to finish first. Calling it again does nothing.
     /// </summary>
