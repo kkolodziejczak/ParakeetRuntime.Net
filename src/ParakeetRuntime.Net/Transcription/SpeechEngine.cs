@@ -170,6 +170,7 @@ public sealed class SpeechEngine : ISpeechEngine
         ArgumentNullException.ThrowIfNull(path);
         var effective = options ?? TranscriptionOptions.Default;
         effective.Validate();
+        cancellationToken.ThrowIfCancellationRequested();
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
         return await TranscribeWavDetailedAsync(file, effective, cancellationToken).ConfigureAwait(false);
     }

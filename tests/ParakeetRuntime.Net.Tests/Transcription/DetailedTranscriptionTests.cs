@@ -209,6 +209,27 @@ public sealed class DetailedTranscriptionTests
     }
 
     [Fact]
+    public void Time_banded_consensus_aligns_post_gap_anchor_words_across_long_dropped_phrases()
+    {
+        var leadGap = Enumerable.Range(0, 20)
+            .Select(i => new TimedWord($"lead{i}", i * 16_000L, i * 16_000L + 8_000L, 0.95f));
+        var midGap = Enumerable.Range(0, 20)
+            .Select(i => new TimedWord($"mid{i}", (22 + i) * 16_000L, (22 + i) * 16_000L + 8_000L, 0.95f));
+        var a1 = new TimedWord("first", 21 * 16_000L, 21 * 16_000L + 8_000L, 0.95f);
+        var a2 = new TimedWord("second", 43 * 16_000L, 43 * 16_000L + 8_000L, 0.95f);
+        TimedWord[] anchor = [a1, a2];
+        TimedWord[] full = [.. leadGap, a1, .. midGap, a2];
+
+        var merged = TimeBandedConsensus.Merge([anchor, full, full]);
+
+        Assert.Equal(42, merged.Count);
+        Assert.Equal("first", merged[20].Text);
+        Assert.Equal(3, merged[20].SupportingPasses);
+        Assert.Equal("second", merged[41].Text);
+        Assert.Equal(3, merged[41].SupportingPasses);
+    }
+
+    [Fact]
     public async Task Maximum_on_16s_audio_runs_distinct_passes_and_segments_contain_every_word()
     {
         var audio = AlternatingSpeechAndPauses(totalSeconds: 16);
@@ -277,6 +298,29 @@ public sealed class DetailedTranscriptionTests
         Assert.True(finiteGuard.Calls >= 5);
         Assert.True(float.IsNaN(audio[1234]));
         AssertValidSegments(result);
+    }
+
+    [Fact]
+    public async Task Maximum_respects_model_max_audio_on_all_passes()
+    {
+        var audio = AlternatingSpeechAndPauses(totalSeconds: 50);
+        var capped = new MaxAudioCheckingModel(TimeSpan.FromSeconds(21));
+        using var engine = new SpeechEngine(capped);
+
+        var result = await engine.TranscribeDetailedAsync(audio, new TranscriptionOptions(TranscriptionQuality.Maximum));
+
+        Assert.True(capped.Calls >= 6);
+        AssertValidSegments(result);
+    }
+
+    [Fact]
+    public async Task Fake_detailed_handles_null_otherwise_without_throwing()
+    {
+        using var fake = new FakeSpeechEngine { Otherwise = null! };
+        var result = await fake.TranscribeDetailedAsync(new float[Wav.SampleRate]);
+
+        Assert.Equal(string.Empty, result.Text);
+        Assert.Empty(result.Segments);
     }
 
     [Fact]
@@ -393,11 +437,13 @@ public sealed class DetailedTranscriptionTests
         var nullStreamTask = engine.TranscribeWavDetailedAsync((Stream)null!);
         var badPathTask = engine.TranscribeWavDetailedAsync("missing-file-should-not-be-opened.wav", bad, cancelled.Token);
         var badStreamTask = engine.TranscribeWavDetailedAsync(Stream.Null, bad, cancelled.Token);
+        var cancelledPathTask = engine.TranscribeWavDetailedAsync("missing-file-should-not-be-opened.wav", TranscriptionOptions.Default, cancelled.Token);
 
         await Assert.ThrowsAsync<ArgumentNullException>(() => nullPathTask);
         await Assert.ThrowsAsync<ArgumentNullException>(() => nullStreamTask);
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => badPathTask);
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => badStreamTask);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => cancelledPathTask);
     }
 
     private static float[] AudioWithQuietestFrameAt662()
@@ -419,6 +465,24 @@ public sealed class DetailedTranscriptionTests
         {
             Calls++;
             Assert.All(samples16KhzMono, v => Assert.True(float.IsFinite(v)));
+            return [new TimedWord("ok", baseSampleOffset, baseSampleOffset + 1280, 0.95f)];
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class MaxAudioCheckingModel(TimeSpan maxAudio) : IUtteranceRecognizer
+    {
+        public int Calls { get; private set; }
+        public string BackendName => "Fake";
+        public bool IsUsingGpu => false;
+        public TimeSpan MaxAudio => maxAudio;
+        public string Transcribe(float[] samples16KhzMono) => "ok";
+
+        public IReadOnlyList<TimedWord> TranscribeWords(float[] samples16KhzMono, long baseSampleOffset)
+        {
+            Calls++;
+            Assert.True(samples16KhzMono.Length <= maxAudio.TotalSeconds * Wav.SampleRate);
             return [new TimedWord("ok", baseSampleOffset, baseSampleOffset + 1280, 0.95f)];
         }
 

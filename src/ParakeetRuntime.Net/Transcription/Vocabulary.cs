@@ -153,8 +153,9 @@ internal sealed class Vocabulary(string[] pieces)
             text.Append(chars[i].Ch);
             stats.IncludeByteRange(taggedBytes, chars[i].ByteStart, chars[i].ByteCount);
         }
-        long startSample = Math.Clamp(baseSampleOffset + (long)stats.MinFrame * SamplesPerEncoderFrame, baseSampleOffset, maxSample);
-        long endSample = Math.Clamp(baseSampleOffset + (long)(stats.MaxFrame + 1) * SamplesPerEncoderFrame, startSample, maxSample);
+        long maxBound = Math.Max(baseSampleOffset, maxSample);
+        long startSample = Math.Clamp(baseSampleOffset + (long)stats.MinFrame * SamplesPerEncoderFrame, baseSampleOffset, maxBound);
+        long endSample = Math.Clamp(baseSampleOffset + ((long)stats.MaxFrame + 1) * SamplesPerEncoderFrame, startSample, maxBound);
         return new TimedWord(text.ToString(), startSample, endSample, stats.MeanConfidence);
     }
 

@@ -4,6 +4,7 @@ internal interface IUtteranceRecognizer : IDisposable
 {
     string BackendName { get; }
     bool IsUsingGpu { get; }
+    TimeSpan MaxAudio => TimeSpan.FromMinutes(10);
     string Transcribe(float[] samples16KhzMono);
     IReadOnlyList<TimedWord> TranscribeWords(float[] samples16KhzMono, long baseSampleOffset) =>
         EstimatedWordsOf(Transcribe(samples16KhzMono), baseSampleOffset, samples16KhzMono.Length);

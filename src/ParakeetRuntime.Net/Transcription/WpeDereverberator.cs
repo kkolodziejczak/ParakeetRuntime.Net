@@ -459,10 +459,12 @@ internal static class WpeDereverberator
 
     internal static float[] MatchRms(float[] source, float[] processed)
     {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(processed);
         double inRms = Rms(source), outRms = Rms(processed);
         double scale = ValidScaleInputs(inRms, outRms) ? inRms / outRms : double.NaN;
         if (!double.IsFinite(scale))
-            return source;
+            return SanitizeCopy(source, 0, source.Length);
         for (int i = 0; i < processed.Length; i++)
             processed[i] = float.IsFinite(processed[i]) ? (float)Math.Clamp(processed[i] * scale, -1.0, 1.0) : 0f;
         return processed;

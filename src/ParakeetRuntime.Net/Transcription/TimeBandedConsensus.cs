@@ -409,9 +409,9 @@ internal static class TimeBandedConsensus
     private static void EnsureMonotonicBands(int[] jLo, int[] jHi, int n, int m)
     {
         jLo[0] = 0;
-        jHi[n] = m;
         for (int i = 0; i < n; i++)
-            jHi[i] = Math.Max(jHi[i], jLo[i + 1]);
+            jHi[i] = Math.Max(jHi[i], jHi[i + 1]);
+        jHi[n] = m;
     }
 
     private static byte[][] RunBandedDp(List<KeyedWord> a, List<KeyedWord> b, int[] jLo, int[] jHi)

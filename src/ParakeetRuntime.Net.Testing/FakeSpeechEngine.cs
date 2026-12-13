@@ -139,6 +139,7 @@ public sealed class FakeSpeechEngine : ISpeechEngine
         ArgumentNullException.ThrowIfNull(path);
         var effective = options ?? TranscriptionOptions.Default;
         effective.Validate();
+        cancellationToken.ThrowIfCancellationRequested();
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
         return await TranscribeStreamDetailedAsync(file, path, effective, cancellationToken).ConfigureAwait(false);
     }
@@ -186,8 +187,10 @@ public sealed class FakeSpeechEngine : ISpeechEngine
         return options.Dereverberation == Dereverberation.Enabled || seconds >= 6.0 ? 2 : 1;
     }
 
-    private static SpeechWord[] FakeWordsOf(string text, TimeSpan duration, int passes)
+    private static SpeechWord[] FakeWordsOf(string? text, TimeSpan duration, int passes)
     {
+        if (string.IsNullOrWhiteSpace(text))
+            return [];
         var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var words = new SpeechWord[parts.Length];
         double step = duration.TotalSeconds / Math.Max(parts.Length, 1);

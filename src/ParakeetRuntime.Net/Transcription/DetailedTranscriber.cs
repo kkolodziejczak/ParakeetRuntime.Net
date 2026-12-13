@@ -65,7 +65,7 @@ internal static class DetailedTranscriber
 
     private static List<SpeechSegment> RunFast(IUtteranceRecognizer model, float[] primary, CancellationToken ct)
     {
-        var pieces = QuietestPointCutter.Pieces(primary, CutPolicy.Default, []);
+        var pieces = QuietestPointCutter.Pieces(primary, ClampPolicy(CutPolicy.Default, MaxAudioSeconds(model)), []);
         var transcripts = DecodePieces(model, primary, pieces, 0, ct);
         return BuildSegmentsFromPieces(transcripts);
     }
@@ -76,7 +76,7 @@ internal static class DetailedTranscriber
         float[] primary,
         CancellationToken ct)
     {
-        var pass1Pieces = QuietestPointCutter.Pieces(primary, CutPolicy.Default, []);
+        var pass1Pieces = QuietestPointCutter.Pieces(primary, ClampPolicy(CutPolicy.Default, MaxAudioSeconds(model)), []);
         var pass1Words = DecodePassWords(model, primary, pass1Pieces, 0, ct);
         var passes = BuildMultiPassStreams(model, raw, primary, pass1Pieces, pass1Words, baseOffset: 0, ct);
         var merged = TimeBandedConsensus.Merge(passes, ConsensusEmptyWeight);
@@ -94,11 +94,12 @@ internal static class DetailedTranscriber
     {
         var passes = new List<IReadOnlyList<TimedWord>>(3) { pass1Words };
         var cuts1 = RelativeInteriorCuts(pass1Pieces, (int)baseOffset);
-        var pass2Pieces = BuildPass2Pieces(raw, cuts1);
+        double maxAudioSeconds = MaxAudioSeconds(model);
+        var pass2Pieces = BuildPass2Pieces(raw, cuts1, maxAudioSeconds);
         if (!SameSinglePieceAsPass1(raw, primary, pass1Pieces, pass2Pieces))
             passes.Add(DecodePassWords(model, raw, pass2Pieces, baseOffset, ct));
         var cuts12 = CombineCuts(cuts1, InteriorCutsOf(pass2Pieces));
-        var pass3Pieces = BuildPass3Pieces(primary, cuts12);
+        var pass3Pieces = BuildPass3Pieces(primary, cuts12, maxAudioSeconds);
         if (!SameSinglePieceAsPass1(primary, primary, pass1Pieces, pass3Pieces))
             passes.Add(DecodePassWords(model, primary, pass3Pieces, baseOffset, ct));
         return passes;
@@ -111,25 +112,42 @@ internal static class DetailedTranscriber
         List<(int Start, int End)> candidatePieces) =>
         ReferenceEquals(candidateAudio, primaryAudio) && pass1Pieces.Count == 1 && candidatePieces.Count == 1;
 
-    private static List<(int Start, int End)> BuildPass2Pieces(float[] slice, int[] avoid)
+    private static List<(int Start, int End)> BuildPass2Pieces(float[] slice, int[] avoid, double maxAudioSeconds)
     {
+        var policy = ClampPolicy(CutPolicy.ShortShifted, maxAudioSeconds);
         double seconds = slice.Length / (double)Wav.SampleRate;
-        if (seconds > CutPolicy.ShortShifted.MaxSeconds)
-            return QuietestPointCutter.Pieces(slice, CutPolicy.ShortShifted, avoid);
+        if (seconds > policy.MaxSeconds)
+            return QuietestPointCutter.Pieces(slice, policy, avoid);
         if (seconds < MinSplitSecondsForPass2)
             return [(0, slice.Length)];
         return QuietestPointCutter.Pieces(slice, new CutPolicy(seconds * 0.35, seconds * 0.65), avoid);
     }
 
-    private static List<(int Start, int End)> BuildPass3Pieces(float[] slice, int[] avoid)
+    private static List<(int Start, int End)> BuildPass3Pieces(float[] slice, int[] avoid, double maxAudioSeconds)
     {
+        var policy = ClampPolicy(CutPolicy.LongShifted, maxAudioSeconds);
         double seconds = slice.Length / (double)Wav.SampleRate;
-        if (seconds > CutPolicy.LongShifted.MaxSeconds)
-            return QuietestPointCutter.Pieces(slice, CutPolicy.LongShifted, avoid);
+        if (seconds > policy.MaxSeconds)
+            return QuietestPointCutter.Pieces(slice, policy, avoid);
         if (seconds < MinSplitSecondsForPass3)
             return [(0, slice.Length)];
         return QuietestPointCutter.Pieces(slice, new CutPolicy(seconds * 0.55, seconds * 0.85), avoid);
     }
+
+    private static CutPolicy ClampPolicy(CutPolicy policy, double maxAudioSeconds)
+    {
+        if (policy.MaxSeconds <= maxAudioSeconds)
+            return policy;
+        double ratio = maxAudioSeconds / policy.MaxSeconds;
+        return policy with
+        {
+            MinSeconds = policy.MinSeconds * ratio,
+            MaxSeconds = maxAudioSeconds,
+            FirstPieceMaxSeconds = policy.FirstPieceMaxSeconds * ratio,
+        };
+    }
+
+    private static double MaxAudioSeconds(IUtteranceRecognizer model) => Math.Max(1.0, model.MaxAudio.TotalSeconds);
 
     private static List<SpeechSegment> RunBalanced(
         IUtteranceRecognizer model,
@@ -137,7 +155,7 @@ internal static class DetailedTranscriber
         float[] primary,
         CancellationToken ct)
     {
-        var pass1Pieces = QuietestPointCutter.Pieces(primary, CutPolicy.Default, []);
+        var pass1Pieces = QuietestPointCutter.Pieces(primary, ClampPolicy(CutPolicy.Default, MaxAudioSeconds(model)), []);
         var transcripts = DecodePieces(model, primary, pass1Pieces, 0, ct);
         var suspectRuns = SuspectPieceRuns(transcripts);
         if (suspectRuns.Count == 0)
