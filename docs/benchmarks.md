@@ -1451,3 +1451,34 @@ The standard smoke check on the eight acceptance clips and their concatenation
 produced identical transcripts on both devices. With affinity C03, the best CPU
 pass went from 1.71 s to 1.70 s and the best GPU pass stayed at 0.23 s. This check
 covers the ordinary transcription path. The lecture timings above cover Maximum.
+
+## 2026-12-14 · Maximum after merging the runtime fixes
+
+KRZYSIEK-PC, Core Ultra 7 270K Plus, GeForce RTX 5070 Ti, D3D12,
+Parakeet TDT 0.6B v3 Q8_0. The baseline was the TranscriptionApp package
+`0.7.0-local.4` (`d261b1d`). The earlier offset build was `5dab2a7` and the
+merged build was `5898739`. All three ran Maximum with WPE on the same FLEURS
+recordings using the December 13 scoring procedure on the joined text.
+Times are total warm decode seconds for one run per set, excluding model load.
+
+| FLEURS audio | Words | Baseline edits | Earlier offset edits | Merged edits | Baseline s | Merged s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Polish dev, 60 s | 2,640 | 149 | 144 | 144 | 10.70 | 10.54 |
+| Polish dev, 120 s | 2,509 | 150 | 142 | 143 | 9.91 | 9.72 |
+| Polish dev, 60 s with room simulation | 2,640 | 901 | 811 | 812 | 10.15 | 25.36 |
+| English dev, 60 s | 3,182 | 173 | 163 | 164 | 10.59 | 10.80 |
+| English dev, 120 s | 3,253 | 194 | 183 | 191 | 10.52 | 10.67 |
+
+The two durations regroup the same speech. The merged build reduced errors
+on all five sets versus the baseline. It lost eight edits on English 120 s
+versus the earlier offset build. On the local 21 min 20 s Polish lecture,
+two warm runs took 8.67 and 8.60 s on the baseline and 21.54 s each after
+the merge. Each build repeated its own text. Neither had backward word starts
+or words outside the audio. The lecture has no verified reference.
+
+For plain `TranscribeAsync`, three warm rounds on the eight acceptance clips
+gave the same median (15 ms) and 90th percentile (22 ms) on both builds on GPU.
+The smoke check on those clips and their concatenation matched transcripts
+on CPU and GPU in all five rounds. Best CPU passes with affinity C03 took
+5.08 s on the baseline and 5.31 s after merging (+4.5%). Both GPU passes
+took 0.23 s. These smoke times use three passes per round.
