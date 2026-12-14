@@ -334,10 +334,11 @@ void ArgMaxAndStepMain(uint3 gtid : SV_GroupThreadID)
     const uint winningTok = sMaxIdx[0];
     const float maxLogit = sMaxVal[0];
     const bool emitting = active && (winningTok != blank);
+    const bool finiteMax = isfinite(maxLogit);
     GroupMemoryBarrierWithGroupSync();
 
     float expPart = 0.0f;
-    if (emitting)
+    if (emitting && finiteMax)
     {
         for (uint i = tid; i < vocab; i += 256u)
         {
@@ -359,7 +360,8 @@ void ArgMaxAndStepMain(uint3 gtid : SV_GroupThreadID)
     if (active && tid == 0u)
     {
         uint tok = winningTok;
-        float confidence = emitting ? rcp(max(sMaxVal[0], 1.0f)) : 0.0f;
+        float expSum = sMaxVal[0];
+        float confidence = (emitting && finiteMax && isfinite(expSum) && expSum >= 1.0f) ? rcp(expSum) : 0.0f;
         uint bestDur = 0;
         float bestDurVal = asfloat(In0.Load(vocab << 2));
         for (uint d = 1u; d < numDur; d++)

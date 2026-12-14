@@ -136,21 +136,24 @@ public sealed class FakeSpeechEngine : ISpeechEngine
         TranscriptionOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(path);
         var effective = options ?? TranscriptionOptions.Default;
         effective.Validate();
+        cancellationToken.ThrowIfCancellationRequested();
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
         return await TranscribeStreamDetailedAsync(file, path, effective, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
-    public Task<TranscriptionResult> TranscribeWavDetailedAsync(
+    public async Task<TranscriptionResult> TranscribeWavDetailedAsync(
         Stream wav,
         TranscriptionOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(wav);
         var effective = options ?? TranscriptionOptions.Default;
         effective.Validate();
-        return TranscribeStreamDetailedAsync(wav, (wav as FileStream)?.Name, effective, cancellationToken);
+        return await TranscribeStreamDetailedAsync(wav, (wav as FileStream)?.Name, effective, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<TranscriptionResult> TranscribeStreamDetailedAsync(
@@ -175,8 +178,10 @@ public sealed class FakeSpeechEngine : ISpeechEngine
         return new TranscriptionResult(normalized, duration, [new SpeechSegment(normalized, TimeSpan.Zero, duration, words)]);
     }
 
-    private static SpeechWord[] FakeWordsOf(string text, TimeSpan duration, int passes)
+    private static SpeechWord[] FakeWordsOf(string? text, TimeSpan duration, int passes)
     {
+        if (string.IsNullOrWhiteSpace(text))
+            return [];
         var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var words = new SpeechWord[parts.Length];
         double step = duration.TotalSeconds / Math.Max(parts.Length, 1);

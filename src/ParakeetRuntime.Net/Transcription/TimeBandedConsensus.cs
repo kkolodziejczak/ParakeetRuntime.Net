@@ -6,9 +6,26 @@ namespace ParakeetRuntime.Net.Transcription;
 internal static class TimeBandedConsensus
 {
     private const double MaxMatchDistanceSeconds = 0.64;
+    private const long MaxCompoundGapSamples = (long)(0.64 * Wav.SampleRate);
     private const double TimePenaltyScaleSeconds = 0.32;
     private const double BandSlackSeconds = 2.5;
     private const double CompoundMergeCost = 0.15;
+    private const byte OpNone = 0;
+    private const byte OpDelete = 1;
+    private const byte OpInsert = 2;
+    private const byte OpOneToOne = 3;
+    private const byte OpOneToTwo = 4;
+    private const byte OpTwoToOne = 5;
+
+    private static readonly (int Di, int Dj)[] BacktrackDeltas =
+    [
+        (0, 0),
+        (1, 0),
+        (0, 1),
+        (1, 1),
+        (1, 2),
+        (2, 1),
+    ];
 
     internal readonly record struct KeyedWord(string Text, string Key, long StartSample, long EndSample, float Weight);
     internal readonly record struct AlignOp(int AStart, int AEnd, int BStart, int BEnd);
@@ -35,7 +52,7 @@ internal static class TimeBandedConsensus
         if (passes.Count == 0)
             return [];
         if (passes.Count == 1)
-            return [.. passes[0]];
+            return ClampMonotonic(FilterNonEmptyWords(passes[0]));
         var keyed = KeyedPassesOf(passes);
         var table = AlignAllPassesToFirst(keyed);
         var merged = CollectConsensusWords(table, keyed[0].Count, passes.Count, emptyWeight);
@@ -131,23 +148,28 @@ internal static class TimeBandedConsensus
         while (i < anchorCount)
         {
             EmitGap(table, i, passCount, emptyWeight, result);
-            i += EmitSlotOrCoupledPair(table, i, anchorCount, passCount, emptyWeight, result);
+            i += EmitSlotOrCoupledRun(table, i, anchorCount, passCount, emptyWeight, result);
         }
         EmitGap(table, anchorCount, passCount, emptyWeight, result);
         return result;
     }
 
-    private static int EmitSlotOrCoupledPair(ConsensusTable table, int i, int anchorCount, int passCount, float emptyWeight, List<TimedWord> result)
+    private static int EmitSlotOrCoupledRun(ConsensusTable table, int start, int anchorCount, int passCount, float emptyWeight, List<TimedWord> result)
     {
-        if (i + 1 < anchorCount && table.CoupledWithNext[i])
-        {
-            var entries = CoupledPairEntries(table, i, passCount);
-            PickWinner(entries, emptyWeight, result);
-            return 2;
-        }
-        var single = SingleSlotEntries(table, i, passCount);
-        PickWinner(single, emptyWeight, result);
-        return 1;
+        int end = FindCoupledRunEnd(table.CoupledWithNext, start, anchorCount);
+        var entries = end > start
+            ? CoupledRunEntries(table, start, end, passCount)
+            : SingleSlotEntries(table, start, passCount);
+        PickWinner(entries, emptyWeight, result);
+        return end - start + 1;
+    }
+
+    private static int FindCoupledRunEnd(bool[] coupledWithNext, int start, int anchorCount)
+    {
+        int end = start;
+        while (end + 1 < anchorCount && coupledWithNext[end])
+            end++;
+        return end;
     }
 
     private static List<KeyedWord?> SingleSlotEntries(ConsensusTable table, int slotIndex, int passCount)
@@ -158,23 +180,45 @@ internal static class TimeBandedConsensus
         return list;
     }
 
-    private static List<KeyedWord?> CoupledPairEntries(ConsensusTable table, int firstIndex, int passCount)
+    private static List<KeyedWord?> CoupledRunEntries(ConsensusTable table, int start, int end, int passCount)
     {
         var list = new List<KeyedWord?>(passCount);
         for (int p = 0; p < passCount; p++)
-            list.Add(CoupledEntryForPass(table, firstIndex, p));
+            list.Add(CoupledRunEntryForPass(table, start, end, p));
         return list;
     }
 
-    private static KeyedWord? CoupledEntryForPass(ConsensusTable table, int firstIndex, int p)
+    private static KeyedWord? CoupledRunEntryForPass(ConsensusTable table, int start, int end, int p)
     {
-        var first = table.Slots[firstIndex, p];
-        if (table.MergedIntoPrevious[firstIndex + 1, p])
-            return first;
-        var second = table.Slots[firstIndex + 1, p];
-        if (first is { } w1 && second is { } w2)
-            return CombineTwoWords(w1, w2);
-        return first ?? second;
+        var words = new List<KeyedWord>(end - start + 1);
+        for (int k = start; k <= end; k++)
+            AppendPassWordsAtSlot(table, k, start, p, words);
+        return CombineWordSpan(words);
+    }
+
+    private static void AppendPassWordsAtSlot(ConsensusTable table, int k, int runStart, int p, List<KeyedWord> words)
+    {
+        if (k > runStart && p > 0)
+            words.AddRange(table.Gaps[k, p - 1]);
+        if (ShouldIncludeSlot(table, k, runStart, p) && table.Slots[k, p] is { } word)
+            words.Add(word);
+    }
+
+    private static bool ShouldIncludeSlot(ConsensusTable table, int k, int runStart, int p) =>
+        k == runStart || !table.MergedIntoPrevious[k, p];
+
+    private static KeyedWord? CombineWordSpan(List<KeyedWord> words)
+    {
+        if (words.Count == 0)
+            return null;
+        if (words.Count == 1)
+            return words[0];
+        string text = string.Join(' ', words.Select(w => w.Text));
+        string key = string.Join(' ', words.Select(w => w.Key));
+        float weight = (float)words.Average(w => w.Weight);
+        long startSample = words[0].StartSample;
+        long endSample = Math.Max(startSample, words[^1].EndSample);
+        return new KeyedWord(text, key, startSample, endSample, weight);
     }
 
     private static void EmitGap(ConsensusTable table, int gapIndex, int passCount, float emptyWeight, List<TimedWord> output)
@@ -316,11 +360,21 @@ internal static class TimeBandedConsensus
         return (start, end, (float)(wSum / Math.Max(count, 1)), count);
     }
 
+    private static List<TimedWord> FilterNonEmptyWords(IReadOnlyList<TimedWord> pass)
+    {
+        var list = new List<TimedWord>(pass.Count);
+        foreach (var w in pass)
+            if (NormalizeKey(w.Text).Length > 0)
+                list.Add(w);
+        return list;
+    }
+
     private static List<TimedWord> ClampMonotonic(List<TimedWord> words)
     {
-        if (words.Count <= 1)
+        if (words.Count == 0)
             return words;
-        var fixedWords = new List<TimedWord>(words.Count) { words[0] };
+        var first = words[0];
+        var fixedWords = new List<TimedWord>(words.Count) { first with { EndSample = Math.Max(first.EndSample, first.StartSample) } };
         for (int i = 1; i < words.Count; i++)
         {
             var prev = fixedWords[^1];
@@ -339,8 +393,8 @@ internal static class TimeBandedConsensus
         if (b.Count == 0)
             return [.. Enumerable.Range(0, a.Count).Select(i => new AlignOp(i, i + 1, 0, 0))];
         var (jLo, jHi) = ComputeTimeBands(a, b);
-        var (dp, bt) = RunBandedDp(a, b, jLo, jHi);
-        return Backtrack(a.Count, b.Count, dp, bt);
+        var bt = RunBandedDp(a, b, jLo, jHi);
+        return Backtrack(a.Count, b.Count, jLo, bt);
     }
 
     private static (int[] Lo, int[] Hi) ComputeTimeBands(List<KeyedWord> a, List<KeyedWord> b)
@@ -366,94 +420,100 @@ internal static class TimeBandedConsensus
     private static void EnsureMonotonicBands(int[] jLo, int[] jHi, int n, int m)
     {
         jLo[0] = 0;
+        for (int i = 0; i < n; i++)
+            jHi[i] = Math.Max(jHi[i], jHi[i + 1]);
         jHi[n] = m;
-        for (int i = n - 1; i >= 0; i--)
-        {
-            jLo[i] = Math.Min(jLo[i], Math.Max(0, jLo[i + 1] - 1));
-            jHi[i] = Math.Max(jHi[i], Math.Max(0, jHi[i + 1] - 1));
-        }
-        jHi[0] = Math.Min(m, Math.Max(jHi[0], jHi[1]));
     }
 
-    private static (Dictionary<int, double>[] Dp, Dictionary<int, (int Pi, int Pj)>[] Bt) RunBandedDp(
-        List<KeyedWord> a,
-        List<KeyedWord> b,
-        int[] jLo,
-        int[] jHi)
+    private static byte[][] RunBandedDp(List<KeyedWord> a, List<KeyedWord> b, int[] jLo, int[] jHi)
     {
         int n = a.Count;
-        var dp = new Dictionary<int, double>[n + 1];
-        var bt = new Dictionary<int, (int, int)>[n + 1];
-        InitFirstRow(dp, bt, jHi[0]);
+        var bt = new byte[n + 1][];
+        double[]? prev2 = null;
+        var prev1 = InitFirstRow(jHi[0], out bt[0]);
         for (int i = 1; i <= n; i++)
-            FillDpRow(a, b, i, jLo[i], jHi[i], dp, bt);
-        return (dp, bt);
+        {
+            var curr = FillDpRow(a, b, i, jLo, jHi, prev2, prev1, out bt[i]);
+            prev2 = prev1;
+            prev1 = curr;
+        }
+        return bt;
     }
 
-    private static void InitFirstRow(Dictionary<int, double>[] dp, Dictionary<int, (int, int)>[] bt, int firstHi)
+    private static double[] InitFirstRow(int firstHi, out byte[] firstBt)
     {
-        dp[0] = new Dictionary<int, double>(firstHi + 1) { [0] = 0.0 };
-        bt[0] = new Dictionary<int, (int, int)>(firstHi + 1);
+        var row = new double[firstHi + 1];
+        firstBt = new byte[firstHi + 1];
         for (int j = 1; j <= firstHi; j++)
         {
-            dp[0][j] = j;
-            bt[0][j] = (0, j - 1);
+            row[j] = j;
+            firstBt[j] = OpInsert;
         }
+        return row;
     }
 
-    private static void FillDpRow(
+    private static double[] FillDpRow(
         List<KeyedWord> a,
         List<KeyedWord> b,
         int i,
-        int lo,
-        int hi,
-        Dictionary<int, double>[] dp,
-        Dictionary<int, (int, int)>[] bt)
+        int[] jLo,
+        int[] jHi,
+        double[]? prev2,
+        double[] prev1,
+        out byte[] rowBt)
     {
-        int cap = Math.Max(hi - lo + 2, 4);
-        dp[i] = new Dictionary<int, double>(cap);
-        bt[i] = new Dictionary<int, (int, int)>(cap);
+        int lo = jLo[i], hi = jHi[i];
+        int len = hi - lo + 1;
+        var curr = new double[len];
+        rowBt = new byte[len];
         for (int j = lo; j <= hi; j++)
         {
-            var (best, prev) = BestTransition(a, b, i, j, lo, dp);
-            if (best < double.PositiveInfinity)
-            {
-                dp[i][j] = best;
-                bt[i][j] = prev;
-            }
+            var (best, op) = BestTransition(a, b, i, j, lo, jLo, prev2, prev1, curr);
+            curr[j - lo] = best;
+            rowBt[j - lo] = op;
         }
+        return curr;
     }
 
-    private static (double Best, (int Pi, int Pj) Prev) BestTransition(
+    private static (double Best, byte Op) BestTransition(
         List<KeyedWord> a,
         List<KeyedWord> b,
         int i,
         int j,
         int lo,
-        Dictionary<int, double>[] dp)
+        int[] jLo,
+        double[]? prev2,
+        double[] prev1,
+        double[] curr)
     {
         double best = double.PositiveInfinity;
-        var prev = (-1, -1);
-        TryStep(dp[i - 1], j, 1.0, (i - 1, j), ref best, ref prev);
+        byte op = OpNone;
+        TryStep(prev1, jLo[i - 1], j, 1.0, OpDelete, ref best, ref op);
         if (j > lo)
-            TryStep(dp[i], j - 1, 1.0, (i, j - 1), ref best, ref prev);
-        TryOneToOne(a, b, i, j, dp[i - 1], ref best, ref prev);
-        TryOneToTwo(a, b, i, j, dp[i - 1], ref best, ref prev);
-        if (i >= 2)
-            TryTwoToOne(a, b, i, j, dp[i - 2], ref best, ref prev);
-        return (best, prev);
+            TryStep(curr, lo, j - 1, 1.0, OpInsert, ref best, ref op);
+        TryOneToOne(a, b, i, j, prev1, jLo[i - 1], ref best, ref op);
+        TryOneToTwo(a, b, i, j, prev1, jLo[i - 1], ref best, ref op);
+        if (prev2 is not null)
+            TryTwoToOne(a, b, i, j, prev2, jLo[i - 2], ref best, ref op);
+        return (best, op);
     }
 
-    private static void TryStep(
-        Dictionary<int, double> row,
-        int col,
-        double cost,
-        (int, int) from,
-        ref double best,
-        ref (int, int) prev)
+    private static bool TryRead(double[] row, int rowLo, int col, out double value)
     {
-        if (row.TryGetValue(col, out double prior) && prior + cost < best)
-            (best, prev) = (prior + cost, from);
+        int idx = col - rowLo;
+        if ((uint)idx < (uint)row.Length && row[idx] < double.PositiveInfinity)
+        {
+            value = row[idx];
+            return true;
+        }
+        value = 0.0;
+        return false;
+    }
+
+    private static void TryStep(double[] row, int rowLo, int col, double cost, byte op, ref double best, ref byte bestOp)
+    {
+        if (TryRead(row, rowLo, col, out double prior) && prior + cost < best)
+            (best, bestOp) = (prior + cost, op);
     }
 
     private static void TryOneToOne(
@@ -461,11 +521,12 @@ internal static class TimeBandedConsensus
         List<KeyedWord> b,
         int i,
         int j,
-        Dictionary<int, double> prevRow,
+        double[] prevRow,
+        int prevLo,
         ref double best,
-        ref (int, int) prev)
+        ref byte bestOp)
     {
-        if (j < 1 || !prevRow.TryGetValue(j - 1, out double prior))
+        if (j < 1 || !TryRead(prevRow, prevLo, j - 1, out double prior))
             return;
         var wa = a[i - 1];
         var wb = b[j - 1];
@@ -473,7 +534,7 @@ internal static class TimeBandedConsensus
             return;
         double cost = (wa.Key == wb.Key ? 0.0 : 1.0) + TimePenalty(wa.StartSample, wa.EndSample, wb.StartSample, wb.EndSample);
         if (prior + cost < best)
-            (best, prev) = (prior + cost, (i - 1, j - 1));
+            (best, bestOp) = (prior + cost, OpOneToOne);
     }
 
     private static void TryOneToTwo(
@@ -481,20 +542,21 @@ internal static class TimeBandedConsensus
         List<KeyedWord> b,
         int i,
         int j,
-        Dictionary<int, double> prevRow,
+        double[] prevRow,
+        int prevLo,
         ref double best,
-        ref (int, int) prev)
+        ref byte bestOp)
     {
-        if (j < 2 || !prevRow.TryGetValue(j - 2, out double prior))
+        if (j < 2 || !TryRead(prevRow, prevLo, j - 2, out double prior))
             return;
         var wa = a[i - 1];
         if (wa.Key != b[j - 2].Key + b[j - 1].Key)
             return;
-        if (!CanMatch(wa.StartSample, wa.EndSample, b[j - 2].StartSample, b[j - 1].EndSample))
+        if (!CanCompoundMatch(wa, b[j - 2], b[j - 1]))
             return;
         double cost = CompoundMergeCost + TimePenalty(wa.StartSample, wa.EndSample, b[j - 2].StartSample, b[j - 1].EndSample);
         if (prior + cost < best)
-            (best, prev) = (prior + cost, (i - 1, j - 2));
+            (best, bestOp) = (prior + cost, OpOneToTwo);
     }
 
     private static void TryTwoToOne(
@@ -502,33 +564,41 @@ internal static class TimeBandedConsensus
         List<KeyedWord> b,
         int i,
         int j,
-        Dictionary<int, double> prevRow2,
+        double[] prevRow2,
+        int prevLo2,
         ref double best,
-        ref (int, int) prev)
+        ref byte bestOp)
     {
-        if (j < 1 || !prevRow2.TryGetValue(j - 1, out double prior))
+        if (j < 1 || !TryRead(prevRow2, prevLo2, j - 1, out double prior))
             return;
         var wb = b[j - 1];
         if (a[i - 2].Key + a[i - 1].Key != wb.Key)
             return;
-        if (!CanMatch(a[i - 2].StartSample, a[i - 1].EndSample, wb.StartSample, wb.EndSample))
+        if (!CanCompoundMatch(wb, a[i - 2], a[i - 1]))
             return;
         double cost = CompoundMergeCost + TimePenalty(a[i - 2].StartSample, a[i - 1].EndSample, wb.StartSample, wb.EndSample);
         if (prior + cost < best)
-            (best, prev) = (prior + cost, (i - 2, j - 1));
+            (best, bestOp) = (prior + cost, OpTwoToOne);
     }
 
-    private static List<AlignOp> Backtrack(int n, int m, Dictionary<int, double>[] dp, Dictionary<int, (int Pi, int Pj)>[] bt)
+    private static bool CanCompoundMatch(KeyedWord single, KeyedWord first, KeyedWord second) =>
+        second.StartSample - first.EndSample <= MaxCompoundGapSamples
+        && CanMatch(single.StartSample, single.EndSample, first.StartSample, second.EndSample);
+
+    private static List<AlignOp> Backtrack(int n, int m, int[] jLo, byte[][] bt)
     {
-        if (!dp[n].ContainsKey(m))
+        int endCol = m - jLo[n];
+        if ((uint)endCol >= (uint)bt[n].Length || bt[n][endCol] == OpNone)
             return UnalignedFallback(n, m);
         var ops = new List<AlignOp>();
         int i = n, j = m;
         while (i > 0 || j > 0)
         {
-            var (pi, pj) = bt[i][j];
-            ops.Add(new AlignOp(pi, i, pj, j));
-            (i, j) = (pi, pj);
+            byte code = bt[i][j - jLo[i]];
+            var (di, dj) = BacktrackDeltas[code];
+            ops.Add(new AlignOp(i - di, i, j - dj, j));
+            i -= di;
+            j -= dj;
         }
         ops.Reverse();
         return ops;

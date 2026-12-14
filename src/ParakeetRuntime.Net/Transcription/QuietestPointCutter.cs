@@ -52,13 +52,42 @@ internal static class QuietestPointCutter
 
     public static List<(int Start, int End)> Pieces(float[] samples, CutPolicy policy, ReadOnlySpan<int> avoidCutSamples)
     {
+        if (policy == CutPolicy.Default && avoidCutSamples.IsEmpty)
+            return ToBounds(Pieces(samples), samples.Length);
         int maxSamples = SecondsToSamples(policy.MaxSeconds);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSamples);
         if (samples.Length <= maxSamples)
             return [(0, samples.Length)];
+        if (maxSamples < QuietWindowFrames * FrameSamples)
+            return FixedLengthPieces(samples.Length, maxSamples);
         var prefix = LoudnessPrefixSum(FrameLoudness(samples));
         var avoidFrames = AvoidFramesOf(avoidCutSamples);
         int avoidRadius = Math.Max(1, (int)Math.Round(policy.AvoidRadiusSeconds * Wav.SampleRate / FrameSamples));
         return CutWithPolicy(samples.Length, maxSamples, prefix, policy, avoidFrames, avoidRadius);
+    }
+
+    private static List<(int Start, int End)> FixedLengthPieces(int length, int limit)
+    {
+        var pieces = new List<(int, int)>();
+        int start = 0;
+        while (start < length)
+        {
+            int end = start + Math.Min(limit, length - start);
+            pieces.Add((start, end));
+            start = end;
+        }
+        return pieces;
+    }
+
+    private static List<(int Start, int End)> ToBounds(List<Range> ranges, int length)
+    {
+        var bounds = new List<(int, int)>(ranges.Count);
+        foreach (var range in ranges)
+        {
+            var (offset, count) = range.GetOffsetAndLength(length);
+            bounds.Add((offset, offset + count));
+        }
+        return bounds;
     }
 
     private static List<(int Start, int End)> CutWithPolicy(
@@ -140,7 +169,7 @@ internal static class QuietestPointCutter
 
     private static int SecondsToSamples(double seconds) => (int)Math.Round(seconds * Wav.SampleRate);
 
-    private static int SecondsToFrames(double seconds) => (int)Math.Round(seconds * Wav.SampleRate / FrameSamples);
+    private static int SecondsToFrames(double seconds) => SecondsToSamples(seconds) / FrameSamples;
 
     private static float[] FrameLoudness(float[] samples)
     {

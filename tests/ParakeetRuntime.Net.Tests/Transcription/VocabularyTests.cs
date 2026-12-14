@@ -114,4 +114,23 @@ public sealed class VocabularyTests
         Assert.Equal(text, string.Join(' ', words.Select(w => w.Text)));
         Assert.Equal("\uFFFD ok", text);
     }
+
+    [Fact]
+    public void Non_bmp_surrogate_pair_across_tokens_is_counted_once_in_confidence()
+    {
+        var vocab = new Vocabulary(["<0xF0>", "<0x9F>", "<0x98>", "<0x80>", "ok"]);
+        var tokens = new List<DecodedToken>
+        {
+            new(0, 1, 0.2f),
+            new(1, 1, 0.4f),
+            new(2, 2, 0.6f),
+            new(3, 2, 0.8f),
+            new(4, 3, 1.0f),
+        };
+
+        var word = Assert.Single(vocab.TimedWordsOf(tokens, baseSampleOffset: 0, maxSample: 32_000));
+
+        Assert.Equal("😀ok", word.Text);
+        Assert.InRange(word.Confidence, 0.599f, 0.601f);
+    }
 }
