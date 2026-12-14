@@ -52,7 +52,7 @@ To test your app without downloading the model or needing a GPU or microphone, u
 To use the standalone app instead, download `ParakeetRuntime.Net-<version>-win-x64.zip` from [Releases](https://github.com/kkolodziejczak/ParakeetRuntime.Net/releases/latest), unzip it, and run it from PowerShell:
 
 ```powershell
-.\parakeet-runtime.exe                        # opens the browser UI; drop a WAV file on it
+.\parakeet-runtime.exe                        # opens the browser to upload a WAV or record from a microphone
 .\parakeet-runtime.exe transcribe hello.wav   # prints the text
 .\parakeet-runtime.exe record                 # records the microphone until Enter, prints the text
 

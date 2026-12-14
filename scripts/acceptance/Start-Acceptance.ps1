@@ -405,15 +405,15 @@ function New-LongFile([string] $path) {
 function New-TestFiles {
     $long = Join-Path $Work 'english-6-minutes.wav'
     if (-not (Test-Path ([IO.Path]::ChangeExtension($long, '.txt')))) { New-LongFile $long }
-    $tooLong = Join-Path $Work 'eleven-minutes-of-silence.wav'
-    if (-not (Test-Path $tooLong)) { Write-Wav $tooLong (New-Object byte[] (32000 * 660)) }
+    $longSilence = Join-Path $Work 'eleven-minutes-of-silence.wav'
+    if (-not (Test-Path $longSilence)) { Write-Wav $longSilence (New-Object byte[] (32000 * 660)) }
     $silence = Join-Path $Work 'ten-seconds-of-silence.wav'
     if (-not (Test-Path $silence)) { Write-Wav $silence (New-Object byte[] (32000 * 10)) }
     $fake = Join-Path $Work 'an-mp3-renamed.wav'
     [IO.File]::WriteAllBytes($fake, [byte[]](0x49, 0x44, 0x33, 0x04, 0, 0, 0, 0, 0, 0x21) + (1..4000 | ForEach-Object { [byte]($_ % 251) }))
     $picture = Join-Path $Work 'a-picture.png'
     [IO.File]::WriteAllBytes($picture, [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='))
-    @{ Long = $long; TooLong = $tooLong; Silence = $silence; Fake = $fake; Picture = $picture }
+    @{ Long = $long; LongSilence = $longSilence; Silence = $silence; Fake = $fake; Picture = $picture }
 }
 
 function Get-Gpus {
@@ -567,6 +567,8 @@ try {
         $reply = Invoke-Curl @('-F', "file=@$(Clip $en)", "$Origin/v1/audio/transcriptions") | ConvertFrom-Json
         Check-Transcript (Reference $en) $reply.text $MostWordErrors.Clip 'text'
         Check ([math]::Abs($reply.duration - 6.54) -lt 0.1) "duration $($reply.duration) s"
+        $longReply = Invoke-Curl @('-F', "file=@$($Files.LongSilence)", "$Origin/v1/audio/transcriptions") | ConvertFrom-Json
+        Check ($longReply.duration -eq 660) 'all eleven minutes reached the engine'
     }
     Step '3.2' 'response_format=text' {
         Ensure-Server | Out-Null
@@ -606,7 +608,7 @@ try {
     # ---------------------------------------------------------------- 4 Page
     $edge = @('page', 'msedge', $Audio)
     $firefox = @('page', 'firefox', $Audio)
-    $badFiles = @('bad-files', 'en-03.wav', $Files.Fake, 'This is not a WAV file', $Files.TooLong, 'longer than 10 minutes', $Files.Picture, 'This is not a WAV file')
+    $badFiles = @('bad-files', 'en-03.wav', $Files.Fake, 'This is not a WAV file', $Files.Picture, 'This is not a WAV file')
     Step '4.1' 'Double-click opens the page; --no-browser does not' {
         Start-Server | Out-Null
         $none = Invoke-Checks @('window', 'Parakeet Runtime', '5')
@@ -626,6 +628,7 @@ try {
     Step '4.5' 'Bad files' {
         Ensure-Server | Out-Null
         Check-Tool 'the page' ($edge + $badFiles)
+        Check-Tool 'microphone' ($edge + @('microphone'))
     }
     Step '4.6' 'Copy the curl line and run it' { Ensure-Server | Out-Null; Check-Tool 'the page' ($edge + @('curl-line', $en)) }
     Stop-Started

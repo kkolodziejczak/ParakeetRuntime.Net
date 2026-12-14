@@ -157,7 +157,37 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+  [hidden] { display: none !important; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+  #settings { border: solid var(--line); border-width: 1px 0; padding: 18px 0; margin: 16px 0 8px; min-width: 0; }
+  .qualities { display: flex; flex: 1; max-width: 460px; }
+  .qualities label { flex: 1; position: relative; }
+  .qualities span { display: block; padding: 9px 5px; text-align: center; cursor: pointer; border: 1px solid var(--line); }
+  .qualities label:first-child span { border-radius: 8px 0 0 8px; }
+  .qualities label:last-child span { border-radius: 0 8px 8px 0; }
+  .qualities :checked + span { background: var(--blue); border-color: var(--blue); color: white; font-weight: 600; }
+  .qualities :focus-visible + span, select:focus-visible, summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  #settings:disabled { opacity: .7; }
+  .options { margin-top: 16px; }
+  .options label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  input[type=checkbox] { margin: 0; width: 20px; height: 20px; accent-color: var(--blue); }
+  .sources { display: flex; border-bottom: 1px solid var(--line); }
+  .sources button { color: inherit; font-weight: 600; background: transparent; padding: 12px; border: none; border-radius: 0; border-bottom: 3px solid transparent; }
+  .sources [aria-pressed=true] { border-color: var(--blue); color: var(--blue); }
+  select { width: 100%; font: inherit; padding: 10px; border: 1px solid #6b7480; border-radius: 8px; background: white; color: inherit; }
+  #mic-actions, #live { margin-top: 16px; }
+  #elapsed { font-variant-numeric: tabular-nums; font-weight: 600; }
+  #elapsed::before { content: ''; display: inline-block; border-radius: 50%; width: 14px; height: 14px; background: #d32b28; margin-right: 10px; }
+  #level { width: 156px; height: 24px; background: repeating-linear-gradient(to right, var(--blue) 0 8px, transparent 8px 12px); transform-origin: left; }
+  .privacy { color: var(--quiet); margin: 10px 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  details { margin-top: 16px; }
+  details[open] summary { margin-bottom: 12px; }
   @media (max-width: 600px) {
+    .qualities { flex-basis: 100%; }
+    .sources button { flex: 1; padding-inline: 4px; }
+    #mic-actions { gap: 8px; }
+    #mic-actions button { padding-inline: 10px; }
     main { margin: 0; padding: 20px 16px; border: 0; border-radius: 0; min-height: 100vh; }
     #status { margin-left: 0; }
     #drop { padding: 28px 16px; }
@@ -183,13 +213,45 @@
     <div class="bar" id="model-bar" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" hidden><div></div></div>
   </div>
 
+  <fieldset id="settings">
+    <legend class="visually-hidden">Transcription settings</legend>
+    <div class="row">
+      <strong>Quality</strong>
+      <div class="qualities" role="radiogroup" aria-label="Quality">
+        <label><input class="visually-hidden" type="radio" name="quality" value="fast"><span>Fast</span></label>
+        <label><input class="visually-hidden" type="radio" name="quality" value="balanced" checked><span>Balanced</span></label>
+        <label><input class="visually-hidden" type="radio" name="quality" value="maximum"><span>Maximum</span></label>
+      </div>
+    </div>
+    <div class="row options">
+      <label><input id="echo" type="checkbox">Reduce room echo</label>
+      <label><input id="timestamps" type="checkbox">Timestamps</label>
+    </div>
+  </fieldset>
+  <div class="sources" role="group" aria-label="Audio source">
+    <button id="upload-tab" aria-pressed="true" aria-controls="drop">Upload WAV</button>
+    <button id="mic-tab" aria-pressed="false" aria-controls="mic">Microphone</button>
+  </div>
   <section id="drop" aria-labelledby="drop-title" aria-disabled="true">
     <h2 id="drop-title">Drop a WAV file here</h2>
     <button type="button" class="secondary" id="choose" disabled>Choose file</button>
     <input type="file" id="file" accept=".wav,audio/wav,audio/x-wav" hidden>
-    <p class="hint">WAV, up to 10 minutes · stays on this computer</p>
-    <p class="visually-hidden" id="announcement" role="status"></p>
+    <p class="hint">WAV · 256 MiB request limit · stays on this computer</p>
   </section>
+  <section id="mic" aria-label="Record audio" hidden>
+    <select id="device" aria-label="Microphone"><option value="">Default microphone</option></select>
+    <div id="live" class="row" hidden>
+      <span class="visually-hidden">Recording</span>
+      <span id="elapsed">00:00</span>
+      <div id="level" aria-hidden="true"></div>
+    </div>
+    <div id="mic-actions" class="row">
+      <button class="primary" id="record" disabled>Start recording</button>
+      <button class="secondary" id="cancel" hidden>Cancel</button>
+    </div>
+    <p class="privacy">Audio stays on this computer.</p>
+  </section>
+  <div id="announcement" role="status"></div>
 
   <div id="error-box" class="box error" role="alert" hidden>
     <span id="error-text"></span>
@@ -206,15 +268,15 @@
     </div>
   </section>
 
-  <section class="card" aria-labelledby="command-title">
-    <h2 id="command-title">Use it from the command line</h2>
+  <details class="card">
+    <summary>Command line example</summary>
     <div class="command">
       <code id="command"></code>
       <button type="button" class="secondary icon" id="copy-command" data-label="Copy command" aria-label="Copy command" title="Copy command">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
       </button>
     </div>
-  </section>
+  </details>
 </main>
 <script>
 (() => {
@@ -226,7 +288,217 @@
   let pollTimer = 0;
   let latestPoll = 0;
 
-  element('command').textContent = `curl.exe -F file=@speech.wav ${location.origin}/v1/audio/transcriptions`;
+  let capture = null;
+  let pendingRecording = null;
+  let needsPermission = true;
+  const devices = element('device');
+  const record = element('record');
+  const media = navigator.mediaDevices;
+
+  function settings() {
+    return {
+      quality: document.querySelector('[name=quality]:checked').value,
+      dereverberation: String(element('echo').checked),
+      timestamps: String(element('timestamps').checked)
+    };
+  }
+
+  function updateCommand() {
+    const flags = Object.entries(settings()).map(([key, value]) => `-F ${key}=${value}`).join(' ');
+    element('command').textContent = `curl.exe -F file=@speech.wav ${flags} ${location.origin}/v1/audio/transcriptions`;
+  }
+
+  element('settings').addEventListener('change', updateCommand);
+  updateCommand();
+
+  function chooseSource(mic) {
+    element('drop').hidden = mic;
+    element('mic').hidden = !mic;
+    element('mic-tab').setAttribute('aria-pressed', String(mic));
+    element('upload-tab').setAttribute('aria-pressed', String(!mic));
+    actionError = '';
+    render();
+    if (mic) listDevices();
+  }
+
+  async function listDevices(session = null) {
+    if (capture !== session || element('mic').hidden) return;
+    try {
+      const inputs = (await media.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.label && d.deviceId);
+      if (capture !== session || element('mic').hidden) return;
+      const selected = devices.value;
+      needsPermission = !inputs.length && !session;
+      devices.replaceChildren(new Option('Default microphone', ''), ...inputs.map(d => new Option(d.label, d.deviceId)));
+      if (inputs.some(d => d.deviceId === selected)) devices.value = selected;
+    } catch {
+      actionError = 'Microphone selection is unavailable. Check browser permissions or upload a WAV.';
+    }
+    render();
+  }
+
+  function renderRecording(ready) {
+    const busy = Boolean(capture || transcribing || pendingRecording);
+    for (const id of ['upload-tab', 'mic-tab', 'settings']) element(id).disabled = busy;
+    devices.disabled = busy || devices.options.length < 2;
+    element('live').hidden = !capture?.bytes;
+    element('cancel').hidden = !capture && (!pendingRecording || Boolean(transcribing));
+    record.disabled = capture ? !capture.bytes : !ready || Boolean(transcribing) || !media?.getUserMedia;
+    record.textContent = pendingRecording ? (transcribing ? 'Transcribing…' : 'Retry transcription')
+      : capture?.bytes ? 'Stop & transcribe'
+      : capture ? 'Connecting…' : needsPermission ? 'Allow microphone access' : 'Start recording';
+  }
+
+  function release(session) {
+    clearTimeout(session.timeout);
+    session.stream?.getTracks().forEach(track => track.stop());
+    session.reader?.cancel().catch(() => {});
+    session.node?.disconnect();
+    session.context?.close();
+    if (session === capture) capture = null;
+  }
+
+  function cancelRecording(message = '') {
+    if (capture) release(capture);
+    pendingRecording = null;
+    actionError = message;
+    render();
+    record.focus();
+  }
+
+  function clock(seconds) {
+    return [Math.floor(seconds / 60), Math.floor(seconds % 60)].map(n => String(n).padStart(2, '0')).join(':');
+  }
+
+  function recordingFile(session) {
+    const header = new DataView(new ArrayBuffer(44));
+    function tag(at, text) {
+      for (let i = 0; i < text.length; i++) header.setUint8(at + i, text.charCodeAt(i));
+    }
+    tag(0, 'RIFF');
+    header.setUint32(4, 36 + session.bytes, true);
+    tag(8, 'WAVEfmt ');
+    header.setUint32(16, 16, true);
+    header.setUint16(20, 1, true);
+    header.setUint16(22, 1, true);
+    header.setUint32(24, session.rate, true);
+    header.setUint32(28, session.rate * 2, true);
+    header.setUint16(32, 2, true);
+    header.setUint16(34, 16, true);
+    tag(36, 'data');
+    header.setUint32(40, session.bytes, true);
+    return new File([header, ...session.blocks], 'Recording.wav', { type: 'audio/wav' });
+  }
+
+  function receiveAudio(session, samples) {
+    if (capture !== session) return;
+    const pcm = new Int16Array(samples.length);
+    let peak = 0;
+    for (let i = 0; i < samples.length; i++) {
+      peak = Math.max(peak, Math.abs(samples[i]));
+      pcm[i] = Math.max(-32768, Math.min(32767, Math.round(samples[i] * 32768)));
+    }
+    session.blocks.push(pcm);
+    session.bytes += pcm.byteLength;
+    if (session.blocks.length === 1) {
+      clearTimeout(session.timeout);
+      render();
+      record.focus();
+    }
+    element('elapsed').textContent = clock(session.bytes / (2 * session.rate));
+    element('level').style.transform = `scaleX(${Math.min(1, Math.sqrt(peak))})`;
+    if (session.bytes >= 255 * 1024 * 1024) stopRecording();
+  }
+
+  function stopRecording() {
+    const session = capture;
+    release(session);
+    pendingRecording = recordingFile(session);
+    transcribe(pendingRecording);
+  }
+
+  function interrupted(session) {
+    if (session !== capture) return;
+    if (!session.bytes) return cancelRecording('No audio received. Check your microphone.');
+    release(session);
+    pendingRecording = recordingFile(session);
+    actionError = 'Recording interrupted. Retry to transcribe the audio captured so far, or cancel to discard it.';
+    render();
+  }
+
+  async function readTrack(session, track) {
+    const reader = session.reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+    while (capture === session) {
+      const { value: frame, done } = await reader.read();
+      if (done) break;
+      try {
+        const samples = new Float32Array(frame.numberOfFrames);
+        frame.copyTo(samples, { planeIndex: 0, format: 'f32-planar' });
+        session.rate = frame.sampleRate;
+        receiveAudio(session, samples);
+      } finally {
+        frame.close();
+      }
+    }
+    interrupted(session);
+  }
+
+  async function readAudioContext(session) {
+    const context = session.context = new AudioContext();
+    session.rate = context.sampleRate;
+    const node = session.node = context.createScriptProcessor(2048, 1, 1);
+    node.onaudioprocess = event => receiveAudio(session, event.inputBuffer.getChannelData(0));
+    context.createMediaStreamSource(session.stream).connect(node);
+    node.connect(context.destination);
+    await context.resume();
+  }
+
+  async function startRecording() {
+    const session = capture = { blocks: [], bytes: 0 };
+    actionError = '';
+    render();
+    try {
+      const audio = { channelCount: 1 };
+      if (devices.value) audio.deviceId = { exact: devices.value };
+      const stream = await media.getUserMedia({ audio });
+      if (session !== capture) return stream.getTracks().forEach(track => track.stop());
+      session.stream = stream;
+      if (needsPermission) {
+        await listDevices(session);
+        if (capture !== session) return;
+        release(session);
+        render();
+        (devices.disabled ? record : devices).focus();
+        return;
+      }
+      const track = stream.getAudioTracks()[0];
+      track.onended = () => interrupted(session);
+      session.timeout = setTimeout(() => cancelRecording('No audio received. Check your microphone.'), 8000);
+      if ('MediaStreamTrackProcessor' in window && 'AudioData' in window)
+        await readTrack(session, track);
+      else
+        await readAudioContext(session);
+    } catch (error) {
+      if (session !== capture) return;
+      if (session.bytes) return interrupted(session);
+      cancelRecording(error.name === 'NotAllowedError' ? 'Allow microphone access in browser settings and try again.'
+        : 'Could not start recording. Check the selected microphone and browser permissions.');
+      listDevices();
+    }
+  }
+
+  element('upload-tab').onclick = () => chooseSource(false);
+  element('mic-tab').onclick = () => chooseSource(true);
+  record.onclick = () => {
+    if (pendingRecording) return transcribe(pendingRecording);
+    if (capture) return stopRecording();
+    return startRecording();
+  };
+  element('cancel').onclick = () => cancelRecording();
+  media?.addEventListener('devicechange', () => listDevices());
+  window.addEventListener('pagehide', () => {
+    if (capture) release(capture);
+    pendingRecording = null;
+  });
 
   async function refresh() {
     clearTimeout(pollTimer);
@@ -256,6 +528,7 @@
     renderStatus(status);
     renderModelBox(status);
     renderDropZone(ready);
+    renderRecording(ready);
     renderError(status);
   }
 
@@ -304,7 +577,7 @@
   }
 
   function renderDropZone(ready) {
-    const usable = ready && !transcribing;
+    const usable = ready && !transcribing && !capture;
     element('drop').setAttribute('aria-disabled', String(!usable));
     element('drop').setAttribute('aria-busy', String(Boolean(transcribing)));
     element('choose').disabled = !usable;
@@ -343,6 +616,7 @@
     render();
     const form = new FormData();
     form.append('file', file);
+    for (const [key, value] of Object.entries(settings())) form.append(key, value);
     const started = performance.now();
     let reply = null;
     try {
@@ -356,12 +630,13 @@
     }
     const seconds = (performance.now() - started) / 1000;
     transcribing = null;
+    if (reply) pendingRecording = null;
     element('announcement').textContent = '';
     render();
     if (reply)
       showResult(file.name, reply, seconds);
     else
-      element('choose').focus();
+      (element('mic').hidden ? element('choose') : record).focus();
   }
 
   async function errorMessage(response) {
@@ -374,14 +649,16 @@
 
   function showResult(name, reply, seconds) {
     element('result-name').textContent = name;
-    element('transcript').value = reply.text;
+    element('transcript').value = reply.segments
+      ? reply.segments.map(segment => `${clock(segment.start)}  ${segment.text}`).join('\n')
+      : reply.text;
     element('timing').textContent = `Audio ${reply.duration.toFixed(1)} s · transcribed in ${seconds.toFixed(1)} s`;
     element('result').hidden = false;
     element('transcript').focus();
   }
 
   function takeFiles(files) {
-    if (health?.status !== 'ready' || transcribing || files.length === 0)
+    if (health?.status !== 'ready' || transcribing || capture || drop.hidden || files.length === 0)
       return;
     if (files.length === 1) {
       transcribe(files[0]);
