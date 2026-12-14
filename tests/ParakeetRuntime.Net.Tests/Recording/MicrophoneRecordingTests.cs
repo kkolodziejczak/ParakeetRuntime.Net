@@ -81,13 +81,11 @@ public sealed class MicrophoneRecordingTests
     [Fact]
     public void A_microphone_that_hangs_makes_Stop_fail_instead_of_waiting_for_ever()
     {
-        using var released = new ManualResetEventSlim();
-        var recording = new MicrophoneRecording(() => new Packets([1f]) { ThenHangUntil = released }, TenMinutes, TimeSpan.FromMilliseconds(200));
-
-        var thrown = Assert.Throws<IOException>(() => recording.Stop());
-
-        Assert.Contains("did not stop", thrown.Message);
-        released.Set();
+        WithHungMicrophone(recording =>
+        {
+            var thrown = Assert.Throws<IOException>(() => recording.Stop());
+            Assert.Contains("did not stop", thrown.Message);
+        });
     }
 
     [Fact]
@@ -184,15 +182,30 @@ public sealed class MicrophoneRecordingTests
     [Fact]
     public void Disposing_again_after_a_microphone_hung_returns_at_once()
     {
+        WithHungMicrophone(recording =>
+        {
+            recording.Dispose();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            recording.Dispose();
+            Assert.True(clock.Elapsed < TimeSpan.FromMilliseconds(150), $"The second Dispose took {clock.Elapsed.TotalMilliseconds:0} ms.");
+        });
+    }
+
+    private static void WithHungMicrophone(Action<MicrophoneRecording> check)
+    {
         using var released = new ManualResetEventSlim();
-        var recording = new MicrophoneRecording(() => new Packets([1f]) { ThenHangUntil = released }, TenMinutes, TimeSpan.FromMilliseconds(300));
-        recording.Dispose();
-
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        recording.Dispose();
-
-        Assert.True(clock.Elapsed < TimeSpan.FromMilliseconds(150), $"The second Dispose took {clock.Elapsed.TotalMilliseconds:0} ms.");
-        released.Set();
+        var packets = new Packets([1f]) { ThenHangUntil = released };
+        using var recording = new MicrophoneRecording(() => packets, TenMinutes, Patience);
+        try
+        {
+            WaitUntil(() => recording.Duration > TimeSpan.Zero);
+            check(recording);
+        }
+        finally
+        {
+            released.Set();
+            WaitUntil(() => packets.Disposed);
+        }
     }
 
     private static void WaitUntil(Func<bool> condition)

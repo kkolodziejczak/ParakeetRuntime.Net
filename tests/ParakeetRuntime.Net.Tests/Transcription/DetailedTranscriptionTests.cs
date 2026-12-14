@@ -8,6 +8,68 @@ namespace ParakeetRuntime.Net.Tests.Transcription;
 
 public sealed class DetailedTranscriptionTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Maximum_recovers_piece_onsets_without_shifting_the_recording(bool quietPauses)
+    {
+        var audio = quietPauses ? AlternatingSpeechAndPauses(45) : Enumerable.Repeat(0.1f, Wav.SampleRate * 45).ToArray();
+        using var engine = new SpeechEngine(new OnsetRecognizer());
+        var result = await engine.TranscribeDetailedAsync(audio, new(TranscriptionQuality.Maximum));
+
+        Assert.All(result.Segments.SelectMany(s => s.Words), word => Assert.Equal("word", word.Text));
+        Assert.Equal(TimeSpan.Zero, result.Segments[0].Start);
+        Assert.Equal(TimeSpan.FromSeconds(45), result.Segments[^1].End);
+        AssertValidSegments(result);
+    }
+
+    [Theory]
+    [InlineData(true, 5)]
+    [InlineData(false, 15)]
+    public async Task Maximum_retries_each_schedule_only_over_persistent_background(bool quietPauses, int expectedCalls)
+    {
+        var audio = quietPauses ? AlternatingSpeechAndPauses(16) : Enumerable.Repeat(0.1f, 16 * Wav.SampleRate).ToArray();
+        var model = new ScriptedTimedModel(1f);
+        using var engine = new SpeechEngine(model);
+        await engine.TranscribeDetailedAsync(audio, new(TranscriptionQuality.Maximum));
+        Assert.Equal(expectedCalls, model.Calls);
+    }
+
+    [Fact]
+    public async Task Maximum_votes_across_frame_offsets_even_when_the_audio_fits_one_piece()
+    {
+        var audio = Enumerable.Repeat(0.1f, Wav.SampleRate * 5).ToArray();
+        using var engine = new SpeechEngine(new OnsetRecognizer());
+        var fast = await engine.TranscribeDetailedAsync(audio, new(TranscriptionQuality.Fast));
+        var maximum = await engine.TranscribeDetailedAsync(audio, new(TranscriptionQuality.Maximum));
+
+        Assert.Equal("unmodified", fast.Text);
+        Assert.Equal("word word word word word", maximum.Text);
+        var segment = Assert.Single(maximum.Segments);
+        Assert.All(segment.Words, word => Assert.Equal(2, word.SupportingPasses));
+        Assert.Equal(TimeSpan.FromSeconds(5), segment.End);
+    }
+
+    private sealed class OnsetRecognizer : IUtteranceRecognizer
+    {
+        public string BackendName => "Onset";
+        public bool IsUsingGpu => false;
+        public string Transcribe(float[] samples16KhzMono) => throw new NotSupportedException();
+
+        public IReadOnlyList<TimedWord> TranscribeWords(float[] audio, long offset)
+        {
+            int onset = Array.FindIndex(audio, v => v != 0);
+            if (onset <= 0)
+                return [new("unmodified", offset, offset + audio.Length, 1f)];
+            var words = new List<TimedWord>();
+            for (int i = onset; i < audio.Length; i += Wav.SampleRate)
+                words.Add(new("word", offset + i, offset + Math.Min(audio.Length, i + Wav.SampleRate), 1f));
+            return words;
+        }
+
+        public void Dispose() { }
+    }
+
     [Fact]
     public void Wpe_dereverberation_handles_silence_short_nan_and_overlapping_long_audio()
     {
@@ -292,7 +354,7 @@ public sealed class DetailedTranscriptionTests
         using var fake = new FakeSpeechEngine { Otherwise = "  Dwa\t\tbloczki  " };
         await Assert.ThrowsAsync<ArgumentNullException>(() => fake.TranscribeDetailedAsync(null!));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => fake.TranscribeDetailedAsync([], new TranscriptionOptions((TranscriptionQuality)99)));
-        var res = await fake.TranscribeDetailedAsync(new float[Wav.SampleRate * 10], new TranscriptionOptions(TranscriptionQuality.Maximum));
+        var res = await fake.TranscribeDetailedAsync(new float[Wav.SampleRate], new TranscriptionOptions(TranscriptionQuality.Maximum));
         Assert.Equal("Dwa bloczki", res.Text);
         Assert.Equal("Dwa bloczki", res.Segments[0].Text);
         Assert.Equal(3, res.Segments[0].Words[0].SupportingPasses);
@@ -320,6 +382,34 @@ public sealed class DetailedTranscriptionTests
 
         Assert.True(finiteGuard.Calls >= 5);
         Assert.True(float.IsNaN(audio[1234]));
+        AssertValidSegments(result);
+    }
+
+    [Theory]
+    [InlineData(0.27, 4320)]
+    [InlineData(0.01, 160)]
+    public void Short_cut_limits_preserve_every_sample_when_no_quiet_window_fits(double seconds, int limit)
+    {
+        var samples = new float[Wav.SampleRate];
+        var pieces = QuietestPointCutter.Pieces(samples, new CutPolicy(seconds / 2, seconds), []);
+
+        Assert.Equal(0, pieces[0].Start);
+        Assert.Equal(samples.Length, pieces[^1].End);
+        Assert.All(pieces, p => Assert.InRange(p.End - p.Start, 1, limit));
+        Assert.All(pieces.Zip(pieces.Skip(1)), p => Assert.Equal(p.First.End, p.Second.Start));
+    }
+
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(2.0)]
+    public async Task Maximum_includes_leading_silence_in_the_recognizer_limit(double seconds)
+    {
+        var audio = Enumerable.Repeat(0.1f, (int)(seconds * Wav.SampleRate)).ToArray();
+        using var engine = new SpeechEngine(new MaxAudioCheckingModel(TimeSpan.FromSeconds(seconds)));
+
+        var result = await engine.TranscribeDetailedAsync(audio, new(TranscriptionQuality.Maximum));
+
+        Assert.NotEmpty(result.Text);
         AssertValidSegments(result);
     }
 

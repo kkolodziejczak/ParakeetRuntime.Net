@@ -1,10 +1,8 @@
+using ParakeetRuntime.Net.Transcription;
+
 namespace ParakeetRuntime.Net.Cli.Server.Transcriptions;
 
-internal sealed class TranscriptionForm(MemoryStream wav, ReplyFormat format) : IDisposable
+internal sealed record TranscriptionForm(UploadedWav Wav, ReplyFormat Format, TranscriptionOptions Options, bool Timestamps) : IDisposable
 {
-    public MemoryStream Wav { get; } = wav;
-
-    public ReplyFormat Format { get; } = format;
-
     public void Dispose() => Wav.Dispose();
 }

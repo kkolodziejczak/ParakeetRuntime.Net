@@ -55,12 +55,28 @@ internal static class QuietestPointCutter
         if (policy == CutPolicy.Default && avoidCutSamples.IsEmpty)
             return ToBounds(Pieces(samples), samples.Length);
         int maxSamples = SecondsToSamples(policy.MaxSeconds);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSamples);
         if (samples.Length <= maxSamples)
             return [(0, samples.Length)];
+        if (maxSamples < QuietWindowFrames * FrameSamples)
+            return FixedLengthPieces(samples.Length, maxSamples);
         var prefix = LoudnessPrefixSum(FrameLoudness(samples));
         var avoidFrames = AvoidFramesOf(avoidCutSamples);
         int avoidRadius = Math.Max(1, (int)Math.Round(policy.AvoidRadiusSeconds * Wav.SampleRate / FrameSamples));
         return CutWithPolicy(samples.Length, maxSamples, prefix, policy, avoidFrames, avoidRadius);
+    }
+
+    private static List<(int Start, int End)> FixedLengthPieces(int length, int limit)
+    {
+        var pieces = new List<(int, int)>();
+        int start = 0;
+        while (start < length)
+        {
+            int end = start + Math.Min(limit, length - start);
+            pieces.Add((start, end));
+            start = end;
+        }
+        return pieces;
     }
 
     private static List<(int Start, int End)> ToBounds(List<Range> ranges, int length)

@@ -29,7 +29,9 @@ internal static partial class PageChecks
     {
         var report = new Report();
         using var playwright = await Playwright.CreateAsync();
-        await using var browser = await LaunchAsync(playwright, browserName);
+        await using var browser = check is ["microphone"]
+            ? await playwright.Chromium.LaunchAsync(new() { Channel = Edge, Args = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] })
+            : await LaunchAsync(playwright, browserName);
         try
         {
             await using var session = await PageSession.OpenAsync(browser, browserName == Edge, check is ["phone", ..] ? PhoneWidth : null);
@@ -54,6 +56,7 @@ internal static partial class PageChecks
         ["ready", var version, var backend] => ReadyAsync(session, version, backend, report),
         ["drop", var file] => DropAsync(session, clips, file, report),
         ["keyboard", var file] => KeyboardAsync(session, clips, file, report),
+        ["microphone"] => MicrophoneAsync(session, report),
         ["bad-files", var good, .. var bad] => BadFilesAsync(session, clips, good, bad, report),
         ["curl-line", var file] => CurlLineAsync(session, clips, file, report),
         ["model-missing", var folder] => ModelMissingAsync(session, folder, report),
@@ -116,6 +119,36 @@ internal static partial class PageChecks
         await CheckResultAsync(session, clips, file, report);
     }
 
+    private static async Task MicrophoneAsync(PageSession session, Report report)
+    {
+        await session.WaitReadyAsync();
+        var page = session.Page;
+        int uploads = 0;
+        page.Request += (_, request) =>
+        {
+            if (request.Url == $"{PageSession.Origin}/v1/audio/transcriptions")
+                Interlocked.Increment(ref uploads);
+        };
+        await page.Context.GrantPermissionsAsync(["microphone"], new() { Origin = PageSession.Origin });
+        await page.ClickAsync("#mic-tab");
+        await page.WaitForSelectorAsync("#device:enabled");
+        await page.SelectOptionAsync("#device", new SelectOptionValue { Index = 1 });
+        await page.ClickAsync("#record");
+        await page.WaitForSelectorAsync("#live");
+        await page.ClickAsync("#cancel");
+        report.Check(await page.IsEnabledAsync("#record"), "cancelling releases the microphone");
+        await page.CheckAsync("#timestamps");
+        await page.ClickAsync("#record");
+        await page.WaitForFunctionAsync("() => document.querySelector('#elapsed').textContent === '00:01'");
+        var response = await page.RunAndWaitForResponseAsync(
+            () => page.ClickAsync("#record"), $"{PageSession.Origin}/v1/audio/transcriptions");
+        using var json = JsonDocument.Parse(await response.BodyAsync());
+        report.Check(uploads == 1, "only Stop uploads audio");
+        report.Check(json.RootElement.GetProperty("duration").GetDouble() >= 1, "stop sends recorded audio");
+        report.Check(json.RootElement.TryGetProperty("segments", out _), "the timestamp setting reached the server");
+        await page.WaitForSelectorAsync("#result");
+    }
+
     private static async Task<int> TabToAsync(PageSession session, string id)
     {
         for (var presses = 1; presses <= 15; presses++)
@@ -145,6 +178,7 @@ internal static partial class PageChecks
     private static async Task CurlLineAsync(PageSession session, Clips clips, string file, Report report)
     {
         await session.WaitReadyAsync();
+        await session.Page.ClickAsync("summary");
         var command = await session.TextAsync("command");
         await CheckCopyAsync(session, "copy-command", command, report);
         var (exit, reply) = RunInFolder(command.Replace("speech.wav", file, StringComparison.Ordinal), clips.Folder);
@@ -231,6 +265,7 @@ internal static partial class PageChecks
         await session.DropAsync(clips.PathOf(file));
         await session.WaitTranscribedAsync(file);
         await CheckResultAsync(session, clips, file, report);
+        await session.Page.ClickAsync("summary");
         var layout = await session.Page.EvaluateAsync<JsonElement>("""
             () => {
               const view = document.documentElement.clientWidth;
