@@ -121,6 +121,18 @@ public sealed class LocalServerTests : IAsyncDisposable
         Assert.Contains($"script-src 'sha256-{browsersHash}'", response.Headers.GetValues("Content-Security-Policy").Single());
     }
 
+    [Fact]
+    public async Task Text_responses_cannot_silently_discard_timestamps()
+    {
+        await InstallTheModelAsync();
+        using var client = await StartReadyAsync();
+        using var form = WithFormat("text");
+        form.Add(new StringContent("true"), "timestamps");
+        using var response = await client.PostAsync("/v1/audio/transcriptions", form);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Empty(Engine.Requests);
+    }
+
     [Theory]
     [InlineData("\r\n")]
     [InlineData("\r")]
@@ -159,6 +171,65 @@ public sealed class LocalServerTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Hello there.", reply.RootElement.GetProperty("text").GetString());
         Assert.Equal(1.5, reply.RootElement.GetProperty("duration").GetDouble());
+        Assert.False(reply.RootElement.TryGetProperty("segments", out _));
+    }
+
+    [Fact]
+    public async Task Uploads_longer_than_ten_minutes_are_transcribed_to_the_end()
+    {
+        await InstallTheModelAsync();
+        using var client = await StartReadyAsync();
+        using var form = Upload(Wav(601));
+        form.Add(new StringContent("true"), "timestamps");
+        using var response = await client.PostAsync("/v1/audio/transcriptions", form);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var reply = await JsonOf(response);
+        Assert.Equal(601, reply.RootElement.GetProperty("duration").GetDouble());
+        Assert.All(Engine.Requests, request => Assert.InRange(request.Samples16KhzMono.Length, 1, 320 * 16_000));
+        Assert.Equal(601 * 16_000, Engine.Requests.Sum(r => r.Samples16KhzMono.Length));
+        var segments = reply.RootElement.GetProperty("segments").EnumerateArray().ToArray();
+        Assert.Equal(Engine.Requests.Count, segments.Length);
+        Assert.Equal(segments[0].GetProperty("end").GetDouble(), segments[1].GetProperty("start").GetDouble());
+        Assert.Equal(601, segments[^1].GetProperty("words")[1].GetProperty("end").GetDouble());
+        Assert.Equal(string.Join(' ', segments.Select(s => s.GetProperty("text").GetString())), reply.RootElement.GetProperty("text").GetString());
+    }
+
+    [Theory]
+    [InlineData("fast", 1)]
+    [InlineData("balanced", 1)]
+    [InlineData("maximum", 3)]
+    public async Task Timed_uploads_report_segments_and_words_for_the_selected_quality(string quality, int passes)
+    {
+        await InstallTheModelAsync();
+        using var client = await StartReadyAsync();
+        using var form = Upload(Wav(2));
+        form.Add(new StringContent(quality), "quality");
+        form.Add(new StringContent("true"), "dereverberation");
+        form.Add(new StringContent("true"), "timestamps");
+        using var response = await client.PostAsync("/v1/audio/transcriptions", form);
+        using var reply = await JsonOf(response);
+        var segment = reply.RootElement.GetProperty("segments")[0];
+        Assert.Equal(0, segment.GetProperty("start").GetDouble());
+        Assert.Equal(2, segment.GetProperty("end").GetDouble());
+        var word = segment.GetProperty("words")[1];
+        Assert.Equal(1, word.GetProperty("start").GetDouble());
+        Assert.Equal(passes, word.GetProperty("supportingPasses").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("quality", "3")]
+    [InlineData("quality", "automatic")]
+    [InlineData("timestamps", "yes")]
+    [InlineData("dereverberation", "")]
+    public async Task Invalid_settings_are_rejected_before_inference(string field, string value)
+    {
+        await InstallTheModelAsync();
+        using var client = await StartReadyAsync();
+        using var form = Upload(Wav(1));
+        form.Add(new StringContent(value), field);
+        using var response = await client.PostAsync("/v1/audio/transcriptions", form);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Empty(Engine.Requests);
     }
 
     [Fact]
@@ -364,7 +435,7 @@ public sealed class LocalServerTests : IAsyncDisposable
         { "not-wav", 415, "not-wav" },
         { "unsupported-wav", 415, "unsupported-wav" },
         { "damaged-wav", 400, "damaged-wav" },
-        { "too-long", 422, "too-long" },
+        { "truncated-long", 400, "damaged-wav" },
         { "huge-boundary", 400, "bad-request" },
         { "unknown-format", 400, "bad-format" },
         { "empty-format", 400, "bad-format" },
@@ -600,7 +671,7 @@ public sealed class LocalServerTests : IAsyncDisposable
         "not-wav" => Upload("ID3 an mp3 file"u8.ToArray()),
         "unsupported-wav" => Upload([.. WavAudioTests.WavHeader(1, 12, 1, 16_000, 64), .. new byte[64]]),
         "damaged-wav" => Upload(Wav(seconds: 1)[..^3]),
-        "too-long" => Upload(WavAudioTests.WavHeader(1, 16, 1, 16_000, 16_000 * 2 * 601)),
+        "truncated-long" => Upload(WavAudioTests.WavHeader(1, 16, 1, 16_000, 16_000 * 2 * 601)),
         "huge-boundary" => new ByteArrayContent(Wav(seconds: 1)) { Headers = { ContentType = MediaTypeHeaderValue.Parse($"multipart/form-data; boundary={new string('x', 4096)}") } },
         "unknown-format" => WithFormat("xml"),
         "empty-format" => WithFormat(""),

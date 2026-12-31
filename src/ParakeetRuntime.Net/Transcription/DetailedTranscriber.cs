@@ -4,7 +4,6 @@ namespace ParakeetRuntime.Net.Transcription;
 
 internal static class DetailedTranscriber
 {
-    private const float ConsensusEmptyWeight = 0.80f;
     private const float BalancedConfidenceThreshold = 0.96f;
     private const double BalancedMinSpeechSeconds = 1.0;
     private const double BalancedGapSeconds = 2.0;
@@ -13,6 +12,14 @@ internal static class DetailedTranscriber
     private const double MinSplitSecondsForPass3 = 8.0;
     private const float SpeechFrameRmsThreshold = 0.012f;
     private const int SpeechFrameSamples = 480;
+    private const int QuarterFrame = Vocabulary.SamplesPerEncoderFrame / 4;
+    private const double QuietRmsFraction = 0.05;
+    private const double MinimumQuietFrameFraction = 0.10;
+
+    private sealed record CutSchedules(
+        List<(int Start, int End)> First,
+        List<(int Start, int End)> Second,
+        List<(int Start, int End)> Third);
 
     private readonly record struct PieceTranscript(int Start, int End, List<TimedWord> Words, float MeanConfidence, double MaxGapSeconds, double SpeechSeconds);
 
@@ -76,33 +83,66 @@ internal static class DetailedTranscriber
         float[] primary,
         CancellationToken ct)
     {
-        var pass1Pieces = QuietestPointCutter.Pieces(primary, ClampPolicy(CutPolicy.Default, MaxAudioSeconds(model)), []);
-        var pass1Words = DecodePassWords(model, primary, pass1Pieces, 0, ct);
-        var passes = BuildMultiPassStreams(model, raw, primary, pass1Pieces, pass1Words, baseOffset: 0, ct);
-        var merged = TimeBandedConsensus.Merge(passes, ConsensusEmptyWeight);
+        var limit = MaxAudioSeconds(model);
+        var pass1Pieces = QuietestPointCutter.Pieces(primary, ClampPolicy(CutPolicy.Default, limit), []);
+        var cuts = BuildCutSchedules(raw, primary, pass1Pieces, 0, limit);
+        var merged = HasPersistentBackground(raw, ct)
+            ? TimeBandedConsensus.Merge([DecodeAtOffset(0), DecodeAtOffset(QuarterFrame), DecodeAtOffset(3 * QuarterFrame)])
+            : TimeBandedConsensus.Merge([
+                DecodePassWords(model, primary, pass1Pieces, 0, ct, 0),
+                DecodePassWords(model, raw, cuts.Second, 0, ct, QuarterFrame),
+                DecodePassWords(model, primary, cuts.Third, 0, ct, 3 * QuarterFrame)]);
         return PartitionWordsIntoSegments(merged, pass1Pieces);
+
+        List<TimedWord> DecodeAtOffset(int leadIn)
+        {
+            var first = DecodePassWords(model, primary, pass1Pieces, 0, ct, leadIn);
+            return MergeCutSchedules(model, raw, primary, cuts, first, 0, ct, leadIn);
+        }
     }
 
-    private static List<IReadOnlyList<TimedWord>> BuildMultiPassStreams(
+    private static bool HasPersistentBackground(float[] audio, CancellationToken ct)
+    {
+        if (audio.Length < Wav.SampleRate)
+            return false;
+        var levels = new float[audio.Length / SpeechFrameSamples];
+        double power = 0;
+        for (int i = 0; i < levels.Length; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            float rms = FrameRms(audio, i * SpeechFrameSamples);
+            levels[i] = rms;
+            power += rms * rms;
+        }
+        double quiet = Math.Sqrt(power / levels.Length) * QuietRmsFraction;
+        return double.IsFinite(quiet) && levels.Count(level => level <= quiet) < levels.Length * MinimumQuietFrameFraction;
+    }
+
+    private static CutSchedules BuildCutSchedules(
+        float[] raw, float[] primary, List<(int Start, int End)> first, int baseOffset, double maxAudioSeconds)
+    {
+        var cuts = RelativeInteriorCuts(first, baseOffset);
+        var second = BuildPass2Pieces(raw, cuts, maxAudioSeconds);
+        var third = BuildPass3Pieces(primary, CombineCuts(cuts, InteriorCutsOf(second)), maxAudioSeconds);
+        return new(first, second, third);
+    }
+
+    private static List<TimedWord> MergeCutSchedules(
         IUtteranceRecognizer model,
         float[] raw,
         float[] primary,
-        List<(int Start, int End)> pass1Pieces,
+        CutSchedules cuts,
         List<TimedWord> pass1Words,
         long baseOffset,
-        CancellationToken ct)
+        CancellationToken ct,
+        int leadIn = 0)
     {
         var passes = new List<IReadOnlyList<TimedWord>>(3) { pass1Words };
-        var cuts1 = RelativeInteriorCuts(pass1Pieces, (int)baseOffset);
-        double maxAudioSeconds = MaxAudioSeconds(model);
-        var pass2Pieces = BuildPass2Pieces(raw, cuts1, maxAudioSeconds);
-        if (!SameSinglePieceAsPass1(raw, primary, pass1Pieces, pass2Pieces))
-            passes.Add(DecodePassWords(model, raw, pass2Pieces, baseOffset, ct));
-        var cuts12 = CombineCuts(cuts1, InteriorCutsOf(pass2Pieces));
-        var pass3Pieces = BuildPass3Pieces(primary, cuts12, maxAudioSeconds);
-        if (!SameSinglePieceAsPass1(primary, primary, pass1Pieces, pass3Pieces))
-            passes.Add(DecodePassWords(model, primary, pass3Pieces, baseOffset, ct));
-        return passes;
+        if (!SameSinglePieceAsPass1(raw, primary, cuts.First, cuts.Second))
+            passes.Add(DecodePassWords(model, raw, cuts.Second, baseOffset, ct, leadIn));
+        if (!SameSinglePieceAsPass1(primary, primary, cuts.First, cuts.Third))
+            passes.Add(DecodePassWords(model, primary, cuts.Third, baseOffset, ct, leadIn));
+        return TimeBandedConsensus.Merge(passes);
     }
 
     private static bool SameSinglePieceAsPass1(
@@ -208,8 +248,8 @@ internal static class DetailedTranscriber
         var spanPieces = CollectPieceRanges(transcripts, first, last);
         var rawSlice = SliceAudio(raw, spanStart, spanEnd);
         var primarySlice = ReferenceEquals(raw, primary) ? rawSlice : SliceAudio(primary, spanStart, spanEnd);
-        var passes = BuildMultiPassStreams(model, rawSlice, primarySlice, spanPieces, baseWords, spanStart, ct);
-        var merged = TimeBandedConsensus.Merge(passes, ConsensusEmptyWeight);
+        var cuts = BuildCutSchedules(rawSlice, primarySlice, spanPieces, spanStart, MaxAudioSeconds(model));
+        var merged = MergeCutSchedules(model, rawSlice, primarySlice, cuts, baseWords, spanStart, ct);
         return PartitionWordsIntoSegments(merged, spanPieces, minStartSample);
     }
 
@@ -236,16 +276,39 @@ internal static class DetailedTranscriber
         float[] audio,
         List<(int Start, int End)> pieces,
         long baseOffset,
-        CancellationToken ct)
+        CancellationToken ct,
+        int leadIn)
     {
         var all = new List<TimedWord>();
+        double maxSamples = Math.Floor(MaxAudioSeconds(model) * Wav.SampleRate);
         foreach (var (start, end) in pieces)
         {
             ct.ThrowIfCancellationRequested();
-            var slice = SliceOrWhole(audio, start, end);
-            all.AddRange(model.TranscribeWords(slice, baseOffset + start));
+            long offset = baseOffset + start;
+            int padding = (int)Math.Clamp(maxSamples - (end - start), 0, leadIn);
+            if (padding == 0)
+                all.AddRange(model.TranscribeWords(SliceOrWhole(audio, start, end), offset));
+            else
+                AppendWithLeadIn(model, audio.AsSpan(start, end - start), offset, padding, all);
         }
         return all;
+    }
+
+    private static void AppendWithLeadIn(IUtteranceRecognizer model, ReadOnlySpan<float> audio, long offset,
+        int leadIn, List<TimedWord> words)
+    {
+        var padded = new float[leadIn + audio.Length];
+        audio.CopyTo(padded.AsSpan(leadIn));
+        foreach (var word in model.TranscribeWords(padded, 0))
+        {
+            if (word.EndSample <= leadIn)
+                continue;
+            words.Add(word with
+            {
+                StartSample = offset + Math.Max(0, word.StartSample - leadIn),
+                EndSample = offset + word.EndSample - leadIn,
+            });
+        }
     }
 
     private static PieceTranscript AnalyzePiece(float[] slice, int start, int end, List<TimedWord> words, long baseOffset)

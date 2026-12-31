@@ -2,15 +2,16 @@ using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
+using ParakeetRuntime.Net.Transcription;
 
 namespace ParakeetRuntime.Net.Cli.Server.Transcriptions;
 
 internal sealed class TranscriptionFormReader(UploadLimits limits, CancellationToken aborted)
 {
     private const int LongestFieldValue = 64;
-    private readonly MemoryStream wav = new();
+    private readonly UploadedWav wav = new(aborted);
     private int files;
-    private string? format = "json";
+    private readonly Dictionary<string, string?> fields = new();
 
     public async Task<TranscriptionForm> ReadAsync(string boundary, Stream body)
     {
@@ -18,7 +19,11 @@ internal sealed class TranscriptionFormReader(UploadLimits limits, CancellationT
         {
             await ReadWithinLimitsAsync(boundary, body);
             var chosenFormat = ChosenFormat();
-            return new TranscriptionForm(OnlyWav(), chosenFormat);
+            bool timestamps = Flag("timestamps");
+            if (timestamps && chosenFormat == ReplyFormat.Text)
+                throw new RefusedRequest(400, "bad-format", "Timestamps require a JSON response.");
+            var echo = Flag("dereverberation") ? Dereverberation.Enabled : Dereverberation.Off;
+            return new TranscriptionForm(OnlyWav(), chosenFormat, new TranscriptionOptions(Quality(), echo), timestamps);
         }
         catch
         {
@@ -63,8 +68,8 @@ internal sealed class TranscriptionFormReader(UploadLimits limits, CancellationT
         var name = PartName(section);
         if (name == "file" && ++files == 1)
             await section.Body.CopyToAsync(wav, uploading);
-        else if (name == "response_format")
-            format = await ShortValueAsync(section.Body, uploading);
+        else if (IsSetting(name))
+            fields[name!] = await ShortValueAsync(section.Body, uploading);
         else
             await section.Body.DrainAsync(uploading);
     }
@@ -81,14 +86,32 @@ internal sealed class TranscriptionFormReader(UploadLimits limits, CancellationT
         return read > LongestFieldValue ? null : new string(buffer, 0, read).Trim();
     }
 
-    private ReplyFormat ChosenFormat() => format switch
+    private static bool IsSetting(string? name) =>
+        name is "response_format" or "quality" or "dereverberation" or "timestamps";
+
+    private bool Flag(string name) => fields.GetValueOrDefault(name, "false") switch
+    {
+        "true" => true,
+        "false" => false,
+        _ => throw new RefusedRequest(400, "bad-option", $"{name} must be true or false.")
+    };
+
+    private TranscriptionQuality Quality() => fields.GetValueOrDefault("quality", "fast") switch
+    {
+        "fast" => TranscriptionQuality.Fast,
+        "balanced" => TranscriptionQuality.Balanced,
+        "maximum" => TranscriptionQuality.Maximum,
+        _ => throw new RefusedRequest(400, "bad-quality", "quality must be fast, balanced or maximum.")
+    };
+
+    private ReplyFormat ChosenFormat() => fields.GetValueOrDefault("response_format", "json") switch
     {
         "json" => ReplyFormat.Json,
         "text" => ReplyFormat.Text,
         _ => throw new RefusedRequest(StatusCodes.Status400BadRequest, "bad-format", "response_format is json or text.")
     };
 
-    private MemoryStream OnlyWav()
+    private UploadedWav OnlyWav()
     {
         if (files != 1)
             throw new RefusedRequest(StatusCodes.Status400BadRequest, files == 0 ? "no-file" : "two-files", "Send exactly one 'file' part holding a WAV.");

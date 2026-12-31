@@ -11,7 +11,7 @@ public enum TranscriptionQuality
     /// <summary>Runs one pass first, then retries only low-confidence or suspect regions with two shifted passes.</summary>
     Balanced,
 
-    /// <summary>Always runs three anti-correlated passes (20 s, shifted 15 s, shifted 25 s) and merges words by confidence and time.</summary>
+    /// <summary>Votes across three frame offsets, using one cut schedule per offset or up to three per offset with persistent background sound.</summary>
     Maximum,
 }
 
@@ -55,7 +55,7 @@ public sealed record TranscriptionOptions(
 /// <param name="Start">Start time from the beginning of the audio.</param>
 /// <param name="End">End time from the beginning of the audio.</param>
 /// <param name="Confidence">Mean token softmax probability in (0, 1] across the tokens that formed the word.</param>
-/// <param name="SupportingPasses">How many passes agreed on this word.</param>
+/// <param name="SupportingPasses">How many passes agreed in the final vote. Maximum counts frame offsets, up to three.</param>
 public sealed record SpeechWord(
     string Text,
     TimeSpan Start,

@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using ParakeetRuntime.Net.AudioConversion;
 using ParakeetRuntime.Net.Cli.Server.Models;
 using ParakeetRuntime.Net.Cli.Server.Transcriptions;
 using ParakeetRuntime.Net.Transcription;
@@ -42,33 +41,43 @@ internal sealed class TranscriptionsController(ModelState state, UploadLimits li
             var aborted = context.RequestAborted;
             var boundary = MultipartBoundary.Of(context.Request.ContentType);
             using var form = await new TranscriptionFormReader(limits, aborted).ReadAsync(boundary, context.Request.Body);
-            var samples = await UploadedWav.DecodeAsync(form.Wav, aborted);
-            var text = await TranscribeUnlessStoppingAsync(engine, samples, aborted);
-            await ReplyAsync(context, form.Format, text, samples, aborted);
+            var result = await form.Wav.TranscribeAsync(engine, form.Options);
+            await ReplyAsync(context, form, result, aborted);
         }
         catch (RefusedRequest refused)
         {
             await HttpReplies.ErrorAsync(context, refused);
         }
-    }
-
-    private static async Task<string> TranscribeUnlessStoppingAsync(ISpeechEngine engine, float[] samples, CancellationToken aborted)
-    {
-        try
-        {
-            return await engine.TranscribeAsync(samples, aborted);
-        }
         catch (ObjectDisposedException)
         {
-            throw new RefusedRequest(StatusCodes.Status503ServiceUnavailable, "stopping", "The server is stopping.");
+            await HttpReplies.ErrorAsync(context, StatusCodes.Status503ServiceUnavailable, "stopping", "The server is stopping.");
         }
     }
 
-    private static Task ReplyAsync(HttpContext context, ReplyFormat format, string text, float[] samples, CancellationToken aborted)
+    private static Task ReplyAsync(HttpContext context, TranscriptionForm form, TranscriptionResult result, CancellationToken aborted)
     {
-        if (format == ReplyFormat.Json)
-            return context.Response.WriteAsJsonAsync(new { text, duration = Math.Round(samples.Length / (double)Wav.SampleRate, 3) }, HttpReplies.Json, aborted);
+        var text = result.Text;
+        var duration = Math.Round(result.Duration.TotalSeconds, 3);
+        if (form.Timestamps)
+            return context.Response.WriteAsJsonAsync(new { text, duration, segments = result.Segments.Select(TimedSegment) }, HttpReplies.Json, aborted);
+        if (form.Format == ReplyFormat.Json)
+            return context.Response.WriteAsJsonAsync(new { text, duration }, HttpReplies.Json, aborted);
         context.Response.ContentType = "text/plain; charset=utf-8";
         return context.Response.WriteAsync(text, aborted);
     }
+
+    private static object TimedSegment(SpeechSegment segment) => new
+    {
+        segment.Text,
+        start = segment.Start.TotalSeconds,
+        end = segment.End.TotalSeconds,
+        words = segment.Words.Select(word => new
+        {
+            word.Text,
+            start = word.Start.TotalSeconds,
+            end = word.End.TotalSeconds,
+            word.Confidence,
+            word.SupportingPasses
+        })
+    };
 }

@@ -170,21 +170,12 @@ public sealed class FakeSpeechEngine : ISpeechEngine
     private static TranscriptionResult DetailedResultOf(string text, int sampleCount, TranscriptionOptions options)
     {
         var duration = TimeSpan.FromSeconds(sampleCount / (double)Wav.SampleRate);
-        var words = FakeWordsOf(text, duration, FakeSupportingPasses(sampleCount, options));
+        int passes = options.Quality == TranscriptionQuality.Maximum ? 3 : 1;
+        var words = FakeWordsOf(text, duration, passes);
         if (words.Length == 0)
             return new TranscriptionResult(string.Empty, duration, []);
         var normalized = string.Join(' ', words.Select(w => w.Text));
         return new TranscriptionResult(normalized, duration, [new SpeechSegment(normalized, TimeSpan.Zero, duration, words)]);
-    }
-
-    private static int FakeSupportingPasses(int sampleCount, TranscriptionOptions options)
-    {
-        if (options.Quality != TranscriptionQuality.Maximum)
-            return 1;
-        double seconds = sampleCount / (double)Wav.SampleRate;
-        if (seconds >= 8.0)
-            return 3;
-        return options.Dereverberation == Dereverberation.Enabled || seconds >= 6.0 ? 2 : 1;
     }
 
     private static SpeechWord[] FakeWordsOf(string? text, TimeSpan duration, int passes)
